@@ -1,0 +1,10 @@
+\chapter{Thiết kế \& Hiện thực OGK-Agent (Windows)}
+
+\section{Windows Service (LocalSystem) \& Lưu trữ cục bộ}
+\todo{Trình bày cách cài đặt dịch vụ bằng \texttt{pywin32}, SCM Recovery Options, phân quyền ACL cho thư mục \texttt{ProgramData}, và giao tiếp IPC với Tray UI.}
+
+\section{Kiểm soát Truy cập Mạng qua DNS Proxy (127.0.0.1:53)}
+\todo{Trình bày cơ chế lọc 6 nhóm tên miền, whitelist vĩnh viễn NT6 (cổng trường học, Tổng đài 111, cứu hộ khẩn cấp), cưỡng chế SafeSearch và đối phó DoH.}
+
+\section{Kiểm soát Ứng dụng (SHA-256) \& Quản lý Thời gian}
+\todo{Trình bày kiểm soát tiến trình theo tên kèm SHA-256, đếm thời gian sử dụng thực (idle > 5 phút), lịch tuần $7\times 48$, cảnh báo 10/5/1 phút + ân hạn 60s, và đồng hồ đơn điệu chống chỉnh giờ.}

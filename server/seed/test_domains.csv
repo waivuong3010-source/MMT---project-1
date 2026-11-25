@@ -1,0 +1,5 @@
+domain,group,expected_action_6_11,note
+example.edu,education_20,allow,Kiem tra duong tinh gia (0 false positive)
+example.org,age_appropriate_entertainment_10,allow,Mien mau trung tinh
+doh-example.invalid,doh_endpoints_5,block,Thay the bang danh sach endpoint DoH cong khai
+blocked-sim.example,simulated_blocked_10,block,Chi dung mien thu nghiem trung tinh; cam dung noi dung nguoi lon that

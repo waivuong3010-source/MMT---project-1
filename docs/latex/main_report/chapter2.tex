@@ -1,0 +1,14 @@
+\chapter{Kiến trúc Hệ thống \& Giao thức Đồng bộ}
+
+\section{Kiến trúc tổng thể Client--Server}
+\todo{Chèn sơ đồ kiến trúc tổng thể (\texttt{OGK-Agent}, \texttt{OGK-Server}, Dashboard phụ huynh) và mô tả trách nhiệm từng thành phần.}
+
+\section{Đặc tả giao thức \& Vòng đời}
+\subsection{Ghép đôi thiết bị (Enrollment)}
+\todo{Đặc tả luồng mã ghép 8 ký tự (hạn 10 phút), device fingerprint, cấp cặp token.}
+
+\subsection{Nhịp tim (Heartbeat 60s) \& Lệnh khẩn WebSocket}
+\todo{Đặc tả đồng bộ \texttt{policy\_version}, xử lý lệnh khẩn độ trễ dưới 5 giây.}
+
+\subsection{Chế độ ngoại tuyến \& Chính sách hết hạn}
+\todo{Đặc tả hàng đợi sự kiện cục bộ, \texttt{idempotency\_key}, lập luận bảo vệ lựa chọn \textit{fail-open} hoặc \textit{fail-closed} sau $N$ ngày mất kết nối.}

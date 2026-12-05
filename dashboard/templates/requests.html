@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Duyệt Yêu cầu của Trẻ (NT3) — OGK{% endblock %}
+{% block header_title %}Yêu cầu từ Trẻ (NT3){% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Kênh phản hồi hai chiều — {{ selected_child.name }}</h2>
+      <div class="muted">Duyệt yêu cầu "Xin thêm giờ" và "Em nghĩ trang này bị chặn nhầm" gửi từ Tray UI.</div>
+    </div>
+    <span class="badge badge-pending">{{ pending_requests_count }} chờ duyệt</span>
+  </div>
+
+  {% if requests_list %}
+    {% for req in requests_list %}
+    <div class="device-item">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.5rem;">
+        <strong>
+          {% if req.kind == 'extra_time' %}
+            Xin thêm +{{ req.requested_minutes }} phút
+          {% else %}
+            Báo chặn nhầm: <code>{{ req.subject }}</code>
+          {% endif %}
+        </strong>
+        <span class="badge badge-{{ req.status }}">{{ req.status }}</span>
+      </div>
+      <p style="margin:0.45rem 0;">Lời nhắn của em: <em>"{{ req.reason }}"</em></p>
+      <div class="muted">Thời gian gửi: {{ req.ts }}</div>
+
+      {% if req.status == 'pending' %}
+      <form method="post" action="/dashboard/requests/{{ req.id }}/decide" style="margin-top:0.7rem;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="form-group" style="margin-bottom:0.5rem;">
+          <input type="text" name="note" placeholder="Lời nhắn phản hồi cho con (tùy chọn)..." />
+        </div>
+        <div class="btn-row">
+          <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm">Đồng ý</button>
+          <button type="submit" name="decision" value="rejected" class="btn btn-danger btn-sm">Từ chối</button>
+        </div>
+      </form>
+      {% elif req.parent_note %}
+        <div class="muted" style="margin-top:0.4rem;">Phản hồi của phụ huynh: <strong>{{ req.parent_note }}</strong></div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="muted">Hiện không có yêu cầu nào.</p>
+  {% endif %}
+</div>
+{% endblock %}

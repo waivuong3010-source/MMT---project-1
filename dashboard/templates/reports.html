@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Báo cáo &amp; Audit Log — OGK{% endblock %}
+{% block header_title %}Báo cáo Tuần &amp; Nhật ký Kiểm toán{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom: 1rem;">
+  <div class="card-header">
+    <div>
+      <h2>Thống kê Thời lượng Tuần — {{ selected_child.name }}</h2>
+      <div class="muted">Chỉ lưu tên app &amp; tên miền cấp 2 (F3 / NT2). Tự động xóa sự kiện quá 90 ngày.</div>
+    </div>
+    <a href="/dashboard/reports/export.csv?child_id={{ selected_child.child_id }}" class="btn btn-outline btn-sm">
+      Xuất báo cáo tuần (CSV)
+    </a>
+  </div>
+
+  <div class="bar-chart" aria-label="Biểu đồ thời lượng sử dụng 7 ngày">
+    {% set max_val = report.max_daily_minutes if report.max_daily_minutes > 0 else 1 %}
+    {% for day in report.daily_usage %}
+      {% set pct = (day.minutes * 100 / max_val) | round(0) %}
+      <div class="bar-col">
+        <span class="bar-val">{{ day.minutes }}p</span>
+        <div class="bar-fill" style="height: {{ pct }}%;"></div>
+        <span class="bar-label">{{ day.label }}</span>
+      </div>
+    {% endfor %}
+  </div>
+  <div class="muted" style="margin-top:0.75rem;">
+    Tổng số lần bị chặn trong tuần: <strong>{{ report.blocked_count }}</strong>
+  </div>
+</div>
+
+<div class="grid grid-2" style="margin-bottom: 1rem;">
+  <section class="card">
+    <div class="card-header"><h3>Top 10 Ứng dụng</h3></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ứng dụng</th><th>Thời lượng</th></tr></thead>
+        <tbody>
+          {% for app in report.top_apps %}
+            <tr><td><code>{{ app.subject }}</code></td><td>{{ app.minutes }} phút</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header"><h3>Top 10 Tên miền (Cấp 2)</h3></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tên miền</th><th>Lượt truy vấn</th></tr></thead>
+        <tbody>
+          {% for dom in report.top_domains %}
+            <tr><td><code>{{ dom.subject }}</code></td><td>{{ dom.count }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-bottom: 1rem;">
+  <div class="card-header">
+    <h3>Nhật ký Kiểm toán — Audit Log (NT5)</h3>
+    <span class="badge badge-child">Trẻ cũng xem được</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Thời gian (UTC)</th><th>Người thực hiện</th><th>IP</th><th>Thay đổi (Cũ &rarr; Mới)</th></tr></thead>
+      <tbody>
+        {% for log in audit_logs %}
+          <tr>
+            <td><code>{{ log.ts }}</code></td>
+            <td>{{ log.actor }}</td>
+            <td><code>{{ log.ip }}</code></td>
+            <td>{{ log.action }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" style="border-color: #fecaca; background: #fffafa;">
+  <div class="card-header">
+    <h3 style="color: var(--danger);">Quyền Xóa Dữ liệu (F3 / NĐ 13/2023)</h3>
+  </div>
+  <p class="muted" style="margin-top:0;">
+    Xóa toàn bộ lịch sử sự kiện của <strong>{{ selected_child.name }}</strong> trên OGK-Server
+    đồng thời đẩy lệnh <code>WIPE_LOCAL_DATA</code> để xóa sạch bộ nhớ đệm trên OGK-Agent.
+  </p>
+  <form id="wipe-data-form" method="post" action="/dashboard/children/{{ selected_child.child_id }}/wipe">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <button type="submit" class="btn btn-danger">Xóa toàn bộ dữ liệu của con tôi</button>
+  </form>
+</section>
+{% endblock %}

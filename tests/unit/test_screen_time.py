@@ -1,0 +1,115 @@
+"""Unit tests cho agent.src.screen_time."""
+
+from pathlib import Path
+import sys
+
+import pytest
+
+AGENT_DIR = Path(__file__).resolve().parents[2] / "agent"
+if str(AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(AGENT_DIR))
+
+from src.local_store import LocalStore  # noqa: E402
+from src.policy_enforcer import PolicyEnforcer, compute_policy_hmac  # noqa: E402
+from src.screen_time import ScreenTimeTracker  # noqa: E402
+
+SECRET = "test-secret"
+
+
+class FakeClock:
+    def __init__(self, mono: float = 1000.0, wall: float = 1765340000.0) -> None:
+        self.mono = mono
+        self.wall = wall
+
+    def get_mono(self) -> float:
+        return self.mono
+
+    def get_wall(self) -> float:
+        return self.wall
+
+
+@pytest.fixture()
+def tracker_env(tmp_path: Path):
+    store = LocalStore(tmp_path / "st.db")
+    enforcer = PolicyEnforcer(store, SECRET)
+    pol = {
+        "policy_id": "pol_01",
+        "policy_version": 1,
+        "daily_quota_weekday_min": 20,
+        "daily_quota_weekend_min": 20,
+        "schedule_matrix_7x48": [[1] * 48 for _ in range(7)],
+    }
+    pol["signature_hmac"] = compute_policy_hmac(pol, SECRET)
+    enforcer.apply_policy(pol)
+    clock = FakeClock()
+    idle_val = {"sec": 0.0}
+    tracker = ScreenTimeTracker(
+        store,
+        enforcer,
+        clock_fn=clock.get_mono,
+        wall_clock_fn=clock.get_wall,
+        idle_fn=lambda: idle_val["sec"],
+    )
+    yield tracker, clock, idle_val
+    store.close()
+
+
+def test_screen_time_skips_idle_and_locked(tracker_env) -> None:
+    tracker, clock, idle_val = tracker_env
+    tracker.tick()
+
+    # 60s hoạt động bình thường -> cộng 60s
+    clock.mono += 60.0
+    status, _ = tracker.tick(is_session_locked=False)
+    assert status.used_seconds == pytest.approx(60.0)
+
+    # 120s nhưng máy đang khóa -> không cộng
+    clock.mono += 120.0
+    status, _ = tracker.tick(is_session_locked=True)
+    assert status.used_seconds == pytest.approx(60.0)
+
+    # 120s nhưng idle > 5 phút (301s) -> không cộng
+    idle_val["sec"] = 301.0
+    clock.mono += 120.0
+    status, _ = tracker.tick(is_session_locked=False)
+    assert status.used_seconds == pytest.approx(60.0)
+
+
+def test_screen_time_warnings_and_grace_period(tracker_env) -> None:
+    tracker, clock, _ = tracker_env
+    tracker.tick()
+
+    # Còn 9 phút (< 10 phút) -> phát cảnh báo mốc 10
+    clock.mono += 11 * 60.0
+    status, warnings = tracker.tick()
+    assert 10 in warnings
+    assert status.should_lock is False
+
+    # Hết 20 phút -> vào ân hạn 60s, chưa khóa ngay
+    clock.mono += 9 * 60.0
+    status, _ = tracker.tick()
+    assert status.remaining_seconds == 0.0
+    assert status.should_lock is False
+    assert status.grace_remaining_seconds == pytest.approx(60.0)
+
+    # Sau 65s ân hạn -> khóa phiên
+    clock.mono += 65.0
+    status, _ = tracker.tick()
+    assert status.should_lock is True
+
+
+def test_monotonic_clock_resists_system_clock_tampering(tracker_env) -> None:
+    tracker, clock, _ = tracker_env
+    server_now = clock.wall
+    tracker.tick()
+
+    # Trẻ chỉnh đồng hồ Windows lùi lại 2 giờ (7200s)
+    clock.wall -= 7200.0
+    tampered = tracker.sync_server_time(server_now)
+    assert tampered is True
+
+    # Thời gian sử dụng vẫn đếm chuẩn theo monotonic clock
+    clock.mono += 300.0
+    status, _ = tracker.tick()
+    assert status.used_seconds == pytest.approx(300.0)
+    assert status.clock_tampered is True

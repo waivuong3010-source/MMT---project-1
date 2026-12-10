@@ -1,6 +1,108 @@
-"""Kiểm soát ứng dụng theo danh sách cho phép/chặn (tên tiến trình + SHA-256).
+"""Kiểm soát ứng dụng theo tên tiến trình kèm SHA-256 (chống đổi tên .exe)."""
 
-TODO:
-- Quét tiến trình bằng psutil, tính SHA-256 của tệp thực thi để chống đổi tên .exe.
-- Kết thúc tiến trình bị chặn và đẩy thông báo qua IPC để Tray UI hiển thị lý do (NT4).
-"""
+from __future__ import annotations
+
+from collections.abc import Callable
+import hashlib
+from pathlib import Path
+
+import psutil
+
+from src.local_store import LocalStore
+from src.policy_enforcer import PolicyEnforcer
+
+
+def compute_file_sha256(file_path: str | Path) -> str | None:
+    """Tính mã băm SHA-256 của file thực thi."""
+    try:
+        path = Path(file_path)
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+class AppController:
+    """Quét tiến trình định kỳ, đối chiếu SHA-256 và chặn ứng dụng vi phạm (NT4)."""
+
+    def __init__(
+        self,
+        store: LocalStore,
+        enforcer: PolicyEnforcer,
+        on_block: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self._store = store
+        self._enforcer = enforcer
+        self._on_block = on_block
+        # Cache hash theo (exe_path, mtime_ns, size) để giảm tải CPU/I/O
+        self._hash_cache: dict[tuple[str, int, int], str] = {}
+
+    def get_cached_sha256(self, exe_path: str | None) -> str | None:
+        if not exe_path:
+            return None
+        try:
+            stat = Path(exe_path).stat()
+            cache_key = (exe_path, stat.st_mtime_ns, stat.st_size)
+            if cache_key in self._hash_cache:
+                return self._hash_cache[cache_key]
+            sha = compute_file_sha256(exe_path)
+            if sha:
+                self._hash_cache[cache_key] = sha
+            return sha
+        except OSError:
+            return None
+
+    def scan_and_enforce(
+        self,
+        process_iter_fn: Callable = psutil.process_iter,
+    ) -> list[tuple[int, str, str]]:
+        """Quét tất cả tiến trình, kill tiến trình vi phạm và trả về [(pid, name, reason)]."""
+        blocked_hits: list[tuple[int, str, str]] = []
+        policy = self._enforcer.current_policy
+        if not policy:
+            return blocked_hits
+
+        device_id = self._store.get_state("device_id", "unknown") or "unknown"
+        child_id = self._store.get_state("child_id", policy.get("child_id", "unknown")) or "unknown"
+        policy_id = policy.get("policy_id", "unknown")
+
+        for proc in process_iter_fn(["pid", "name", "exe"]):
+            try:
+                info = proc.info
+                name = info.get("name") or ""
+                exe_path = info.get("exe")
+                pid = int(info["pid"])
+                if not name:
+                    continue
+
+                exe_sha = self.get_cached_sha256(exe_path)
+                is_blocked, reason = self._enforcer.is_app_blocked(name, exe_sha)
+                if not is_blocked:
+                    continue
+
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    proc.kill()
+
+                self._store.enqueue_event({
+                    "device_id": device_id,
+                    "child_id": child_id,
+                    "type": "blocked_app",
+                    "subject": name,
+                    "duration_sec": 0,
+                    "policy_id": policy_id,
+                })
+                if self._on_block:
+                    self._on_block(name, reason)
+                blocked_hits.append((pid, name, reason))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+
+        return blocked_hits

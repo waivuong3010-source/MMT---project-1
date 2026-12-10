@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Phụ huynh — OGK{% endblock %}
+{% block header_title %}Tổng quan Gia đình &amp; Thiết bị{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom: 1rem;">
+  <div class="card-header" style="margin-bottom: 0;">
+    <div>
+      <h2>Hồ sơ trẻ đang theo dõi</h2>
+      <div class="muted">Mô hình <code>1 Phụ huynh : n Trẻ : m Thiết bị</code> — Mọi thay đổi đều ghi vào Audit Log (NT5).</div>
+    </div>
+    <form method="get" action="/dashboard" style="min-width: 220px;">
+      <select name="child_id" onchange="this.form.submit()" aria-label="Chọn trẻ">
+        {% for child in children %}
+          <option value="{{ child.child_id }}" {{ 'selected' if child.child_id == selected_child.child_id else '' }}>
+            {{ child.name }} ({{ child.age_group }} tuổi)
+          </option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+</div>
+
+{% set pct_used = ((selected_child.used_minutes * 100 / selected_child.quota_minutes) | round(0)) if selected_child.quota_minutes > 0 else 0 %}
+<div class="grid grid-3" style="margin-bottom: 1rem;">
+  <div class="card kpi-card">
+    <div class="kpi-label">Thời gian hôm nay</div>
+    <div class="kpi-value">{{ selected_child.used_minutes }} <span style="font-size:1rem; font-weight:500; color:var(--muted);">/ {{ selected_child.quota_minutes }} phút</span></div>
+    <div class="progress-track"><div class="progress-fill" style="width: {{ pct_used if pct_used <= 100 else 100 }}%;"></div></div>
+    <div class="muted">Còn lại {{ selected_child.remaining_minutes }} phút hôm nay</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Thiết bị đã ghép đôi</div>
+    <div class="kpi-value">{{ devices | length }}</div>
+    <div class="muted">Hồ sơ: <strong>{{ selected_child.name }}</strong></div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label">Yêu cầu chờ duyệt (NT3)</div>
+    <div class="kpi-value">{{ pending_requests_count }}</div>
+    <a href="/dashboard/requests?child_id={{ selected_child.child_id }}" class="muted" style="color:var(--primary); font-weight:600; text-decoration:none;">
+      Mở danh sách yêu cầu &rarr;
+    </a>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h3>Thiết bị &amp; Lệnh khẩn (&lt; 5s)</h3>
+      <span class="badge badge-online"><span class="dot"></span>WebSocket Ready</span>
+    </div>
+    {% if devices %}
+      {% for dev in devices %}
+      <div class="device-item">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+          <strong>{{ dev.name }} (<code>{{ dev.device_id }}</code>)</strong>
+          <span class="badge {{ 'badge-online' if dev.online else 'badge-offline' }}">
+            <span class="dot"></span>{{ 'Đang hoạt động' if dev.online else 'Ngoại tuyến' }}
+          </span>
+        </div>
+        <div class="muted" style="margin-top:0.25rem;">
+          Policy <code>v{{ dev.policy_version }}</code> &middot; Heartbeat cuối: {{ dev.last_heartbeat }}
+        </div>
+        <div class="btn-row">
+          <form method="post" action="/dashboard/commands/{{ dev.device_id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="command" value="LOCK_NOW" />
+            <button type="submit" class="btn btn-danger btn-sm">Khóa ngay</button>
+          </form>
+          <form method="post" action="/dashboard/commands/{{ dev.device_id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="command" value="UNLOCK_NOW" />
+            <button type="submit" class="btn btn-success btn-sm">Mở khóa</button>
+          </form>
+          <form method="post" action="/dashboard/commands/{{ dev.device_id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="command" value="ADD_15_MIN" />
+            <button type="submit" class="btn btn-primary btn-sm">+15 phút</button>
+          </form>
+          <form method="post" action="/dashboard/devices/{{ dev.device_id }}/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button type="submit" class="btn btn-outline btn-sm">Thu hồi</button>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="muted">Chưa có thiết bị nào được ghép đôi cho {{ selected_child.name }}.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h3>Ghép đôi Thiết bị mới (Enrollment)</h3>
+    </div>
+    <p class="muted" style="margin-top:0;">
+      Tạo mã ghép <strong>8 ký tự</strong> có hiệu lực trong <strong>10 phút</strong>. Nhập mã này trên OGK-Agent kèm sự đồng ý của phụ huynh.
+    </p>
+    <form method="post" action="/dashboard/enroll/code">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="child_id" value="{{ selected_child.child_id }}" />
+      <button type="submit" class="btn btn-primary">Tạo mã ghép đôi 8 ký tự</button>
+    </form>
+
+    {% if enroll_code %}
+      <div style="margin-top: 1rem;">
+        <div id="enroll-code-value" class="enroll-code-box">{{ enroll_code }}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.55rem; gap:0.5rem;">
+          <span id="enroll-countdown" class="muted" data-seconds="{{ enroll_ttl_sec | default(600) }}">Còn hiệu lực: 10:00</span>
+          <button id="copy-enroll-code" type="button" class="btn btn-outline btn-sm">Sao chép mã</button>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

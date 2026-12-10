@@ -1,7 +1,25 @@
 \chapter{Giao diện Minh bạch \& Dashboard Phụ huynh}
 
 \section{Tray UI cho Trẻ (NT1, NT3, NT4, NT5)}
-\todo{Trình bày màn hình ``Ứng dụng này ghi nhận gì về em'', ``Hôm nay em đã dùng gì'', cửa sổ giải thích lý do chặn, nút ``Xin thêm giờ'' / ``Chặn nhầm'' và cơ chế tự dừng khi không hiển thị được icon.}
+Ứng dụng khay hệ thống (\texttt{agent/src/tray\_ui.py}) chạy hoàn toàn trong phiên người dùng thường (User Session, không yêu cầu quyền \texttt{Administrators}) bằng \texttt{pystray}, \texttt{Pillow} và \texttt{tkinter}, bảo đảm các nguyên tắc đạo đức và chống lạm dụng của hệ thống OGK:
 
-\section{Dashboard Phụ huynh Responsive}
-\todo{Trình bày giao diện quản lý thiết bị, cấu hình lịch $7\times 48$, biểu đồ báo cáo, duyệt yêu cầu, xem Audit Log và nút ``Xóa toàn bộ dữ liệu của con tôi'' trên trình duyệt điện thoại.}
+\begin{itemize}
+    \item \textbf{Minh bạch ngay khi khởi động (NT1):} Biểu tượng khiên OGK luôn hiển thị ở khay hệ thống Windows (không cung cấp tùy chọn ẩn biểu tượng) và phát thông báo khởi động cho trẻ biết ứng dụng đang hoạt động để đồng hành dùng máy an toàn, đúng giờ.
+    \item \textbf{Cơ chế chống lạm dụng F5 qua IPC Heartbeat:} \texttt{OGKTrayApp} định kỳ gửi nhịp tim \texttt{POST /ipc/tray-heartbeat} kèm cờ \texttt{icon\_visible} sang Windows Service (\texttt{service.py}) qua kênh IPC cục bộ (\texttt{127.0.0.1} + token nội bộ / Named Pipe). Nếu Tray UI không thể hiển thị biểu tượng khay hệ thống (\texttt{icon\_visible=false}), Service nhận tín hiệu và chủ động dừng hoạt động.
+    \item \textbf{Cảnh báo hạn mức và khoảng ân hạn 60 giây:} Lớp \texttt{QuotaWarningTracker} theo dõi thời gian còn lại từ Service và phát thông báo không lặp tại các mốc \textbf{10 phút}, \textbf{5 phút}, \textbf{1 phút}, tiếp nối bằng thông báo khoảng \textbf{ân hạn 60 giây} để trẻ kịp lưu bài học trước khi máy tạm khóa. Khi phụ huynh cộng thêm giờ, các mốc cảnh báo được tự động mở lại.
+    \item \textbf{Cửa sổ giải thích rõ lý do chặn (NT4):} Khi ứng dụng hoặc tên miền bị chặn, lớp \texttt{BlockNotice} hiển thị rõ đối tượng bị chặn (\texttt{subject}), lý do cụ thể, mã luật áp dụng (\texttt{policy\_id}) và người đặt quy định (Phụ huynh) — tuyệt đối không chặn im lặng hay giả lập lỗi mạng.
+    \item \textbf{Kênh phản hồi hai chiều (NT3):} Trẻ có thể mở hộp thoại \emph{``Xin thêm giờ''} (+15/+30/+45 phút kèm lý do) hoặc \emph{``Em nghĩ trang này bị chặn nhầm''} ngay từ menu khay hệ thống hoặc cửa sổ thông báo chặn; phản hồi đồng ý/từ chối từ phụ huynh được hiển thị trực tiếp qua thông báo khay hệ thống.
+    \item \textbf{Minh bạch hai chiều (NT1 \& NT5):} Hai màn hình \emph{``Ứng dụng này ghi nhận gì về em?''} (ngôn ngữ thân thiện học sinh cấp 1, đồng bộ với \texttt{docs/PRIVACY.md}) và \emph{``Hôm nay em đã dùng gì?''} sử dụng cùng nguồn dữ liệu với phụ huynh kèm Nhật ký thay đổi luật (Audit Log).
+    \item \textbf{Gỡ cài đặt hợp pháp:} Hỗ trợ hộp thoại nhập mật khẩu phụ huynh ngay trên máy trẻ để xác thực quyền gỡ cài đặt và ghi nhận sự kiện vào nhật ký hệ thống.
+\end{itemize}
+
+\section{Dashboard Phụ huynh Responsive \& Màn hình Trẻ}
+Giao diện web (\texttt{dashboard/templates/} và \texttt{dashboard/static/}) được xây dựng bằng \textbf{Jinja2 + HTMX} kèm CSS \emph{mobile-first} gọn nhẹ, không phụ thuộc thư viện nặng từ CDN ngoài, đảm bảo hiển thị rõ ràng và thao tác thuận tiện trên trình duyệt điện thoại:
+
+\begin{itemize}
+    \item \textbf{Xác thực \& Phân quyền (\texttt{login.html}):} Mọi biểu mẫu thao tác ghi đều đính kèm \texttt{csrf\_token} được kiểm tra bằng \texttt{hmac.compare\_digest} (\texttt{CSRFManager}). Giao diện phân tách rõ hai vai trò \texttt{parent} (đầy đủ cấu hình) và \texttt{child-view} (chỉ xem dữ liệu sử dụng và Audit Log của chính trẻ, kiểm soát sở hữu chống IDOR bằng \texttt{check\_child\_ownership}).
+    \item \textbf{Quản lý gia đình \& Lệnh khẩn (\texttt{parent\_dashboard.html}):} Hỗ trợ mô hình \texttt{1 phụ huynh : n trẻ : m thiết bị}, cho phép chuyển đổi hồ sơ trẻ, tạo mã ghép đôi 8 ký tự có đồng hồ đếm ngược 10 phút, thu hồi thiết bị và gửi lệnh khẩn (\texttt{LOCK\_NOW}, \texttt{UNLOCK\_NOW}, \texttt{ADD\_15\_MIN}) với độ trễ $< 5$ giây.
+    \item \textbf{Cấu hình chính sách \& Lịch tuần $7\times 48$ (\texttt{policy.html}):} Cung cấp lưới tương tác 7 ngày $\times$ 48 khung 30 phút (hỗ trợ kéo chọn và mẫu nhanh 07:00--20:30), hạn mức ngày thường/cuối tuần, quản lý danh sách ứng dụng chặn theo \texttt{tên|SHA-256}, 6 nhóm tên miền, cưỡng chế SafeSearch và khóa cứng danh sách miễn chặn vĩnh viễn NT6 (\texttt{111.gov.vn}, \texttt{tongdai111.vn}, \texttt{moet.gov.vn}).
+    \item \textbf{Duyệt yêu cầu của trẻ (\texttt{requests.html}):} Hiển thị danh sách yêu cầu xin thêm giờ và báo chặn nhầm từ Tray UI, cho phép phụ huynh đồng ý hoặc từ chối kèm lời nhắn phản hồi.
+    \item \textbf{Báo cáo, Audit Log \& Xóa dữ liệu (\texttt{reports.html}, \texttt{child\_view.html}):} Hiển thị biểu đồ thời lượng 7 ngày, Top 10 ứng dụng, Top 10 tên miền cấp 2, số lần bị chặn, bảng Audit Log (hiển thị đồng bộ cho cả \texttt{child-view} theo NT5), nút xuất báo cáo tuần ra \textbf{CSV} và nút \emph{``Xóa toàn bộ dữ liệu của con tôi''} kèm hộp thoại xác nhận hai lớp.
+\end{itemize}

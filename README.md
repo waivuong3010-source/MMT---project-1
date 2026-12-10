@@ -42,12 +42,20 @@ cd agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# TODO: Cài đặt Windows Service (LocalSystem), cấu hình ACL ProgramData, enroll thiết bị
+# 1) Cài đặt Windows Service (LocalSystem), cấu hình ACL ProgramData, enroll thiết bị (TV1)
+# 2) Khởi chạy Tray UI trong phiên người dùng (User Session, không cần Admin):
+python src/tray_ui.py
+# (Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa có Service):
+python src/tray_ui.py --demo
 ```
 
-### 4.3. Chạy kiểm thử tự động
+### 4.3. Chạy kiểm thử tự động (19 Unit Tests + 5 Integration Scenarios)
 ```powershell
+# Cách 1: Dùng pytest
 pytest tests/ -v
+
+# Cách 2: Dùng unittest tích hợp sẵn của Python (không cần cài thêm gói test)
+python -m unittest discover -s tests -t . -v
 ```
 
 ## 5. Tài liệu bắt buộc

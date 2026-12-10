@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Cấu hình Chính sách — OGK{% endblock %}
+{% block header_title %}Chính sách &amp; Lịch tuần 7&times;48{% endblock %}
+
+{% block content %}
+<form method="post" action="/dashboard/policy">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+  <input type="hidden" name="child_id" value="{{ selected_child.child_id }}" />
+
+  <div class="card" style="margin-bottom: 1rem;">
+    <div class="card-header">
+      <div>
+        <h2>Hạn mức sử dụng — {{ selected_child.name }}</h2>
+        <div class="muted">Lưu thay đổi sẽ tăng phiên bản từ <code>v{{ policy.policy_version }}</code>, ký HMAC và ghi Audit Log (NT5).</div>
+      </div>
+      <span class="badge badge-parent">Policy v{{ policy.policy_version }}</span>
+    </div>
+
+    <div class="grid grid-3">
+      <div class="form-group">
+        <label for="age_group">Nhóm tuổi</label>
+        <select id="age_group" name="age_group">
+          <option value="6-11" {{ 'selected' if policy.age_group == '6-11' else '' }}>6–11 tuổi (Cấp 1)</option>
+          <option value="12-15" {{ 'selected' if policy.age_group == '12-15' else '' }}>12–15 tuổi (Cấp 2)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="daily_quota_weekday_min">Hạn mức ngày thường (phút)</label>
+        <input id="daily_quota_weekday_min" name="daily_quota_weekday_min" type="number" min="15" max="480" value="{{ policy.daily_quota_weekday_min }}" />
+      </div>
+      <div class="form-group">
+        <label for="daily_quota_weekend_min">Hạn mức cuối tuần (phút)</label>
+        <input id="daily_quota_weekend_min" name="daily_quota_weekend_min" type="number" min="15" max="480" value="{{ policy.daily_quota_weekend_min }}" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: 1rem;">
+    <div class="card-header">
+      <div>
+        <h3>Ma trận Lịch tuần 7&times;48 (30 phút/ô — Xanh = Cho phép)</h3>
+        <div id="schedule-hours-summary" class="muted">Nhấn hoặc kéo để chọn khung giờ sử dụng.</div>
+      </div>
+      <div class="btn-row" style="margin-top:0;">
+        <button type="button" id="preset-study-hours" class="btn btn-outline btn-sm">07:00–20:30</button>
+        <button type="button" id="preset-weekend-relaxed" class="btn btn-outline btn-sm">Cuối tuần mở rộng</button>
+        <button type="button" id="preset-clear-all" class="btn btn-outline btn-sm">Xóa hết</button>
+      </div>
+    </div>
+    <input type="hidden" id="schedule_matrix_7x48" name="schedule_matrix_7x48" value='{{ policy.schedule_matrix_7x48 | tojson }}' />
+    <div class="schedule-scroll" id="schedule-matrix-root"></div>
+  </div>
+
+  <div class="grid grid-2" style="margin-bottom: 1rem;">
+    <section class="card">
+      <div class="card-header"><h3>Lọc Tên miền (6 Nhóm) &amp; SafeSearch</h3></div>
+      <div class="form-group">
+        {% set all_categories = [
+          ('adult_sim', 'Nội dung nhạy cảm (mô phỏng an toàn)'),
+          ('social', 'Mạng xã hội'),
+          ('games', 'Trò chơi trực tuyến'),
+          ('entertainment', 'Giải trí / Video'),
+          ('gambling_sim', 'Cờ bạc / Cá cược (mô phỏng)'),
+          ('doh_bypass', 'Điểm cuối DoH vượt rào')
+        ] %}
+        {% for cat_key, cat_label in all_categories %}
+          <label style="font-weight:400; display:flex; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
+            <input type="checkbox" name="blocked_categories" value="{{ cat_key }}"
+              {{ 'checked' if cat_key in policy.blocked_categories else '' }} />
+            <span>{{ cat_label }} (<code>{{ cat_key }}</code>)</span>
+          </label>
+        {% endfor %}
+      </div>
+
+      <div class="form-group">
+        <label style="display:flex; align-items:center; gap:0.5rem;">
+          <input type="checkbox" name="safesearch_enforced" value="1" {{ 'checked' if policy.safesearch_enforced else '' }} />
+          <span>Cưỡng chế SafeSearch qua DNS (<code>forcesafesearch</code>)</span>
+        </label>
+      </div>
+
+      <div class="form-group">
+        <label for="custom_blocked_domains">Tên miền chặn thêm (mỗi dòng 1 tên miền)</label>
+        <textarea id="custom_blocked_domains" name="custom_blocked_domains" rows="3">{{ policy.custom_blocked_domains | join('\n') }}</textarea>
+      </div>
+
+      <div class="alert alert-info" style="margin-bottom: 0;">
+        <strong>Miễn chặn vĩnh viễn (NT6 — Khóa bảo vệ):</strong>
+        <code>{{ policy.permanent_whitelist_domains | join(', ') }}</code>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header"><h3>Kiểm soát Ứng dụng (SHA-256) &amp; Ngoại tuyến</h3></div>
+      <p class="muted" style="margin-top:0;">Mỗi dòng dạng <code>ten_file.exe|sha256_hex</code> để chống đổi tên <code>.exe</code>.</p>
+      <div class="form-group">
+        <label for="blocked_apps_text">Danh sách ứng dụng chặn</label>
+        <textarea id="blocked_apps_text" name="blocked_apps_text" rows="5">{% for app in policy.blocked_apps %}{{ app.name }}|{{ app.sha256 }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea>
+      </div>
+      <div class="grid grid-2">
+        <div class="form-group">
+          <label for="offline_grace_days">Số ngày áp cache ngoại tuyến</label>
+          <input id="offline_grace_days" name="offline_grace_days" type="number" min="1" max="30" value="{{ policy.offline_grace_days }}" />
+        </div>
+        <div class="form-group">
+          <label for="offline_fallback">Hành vi sau hết hạn ngoại tuyến</label>
+          <select id="offline_fallback" name="offline_fallback">
+            <option value="fail-open" {{ 'selected' if policy.offline_fallback == 'fail-open' else '' }}>fail-open (Mở an toàn)</option>
+            <option value="fail-closed" {{ 'selected' if policy.offline_fallback == 'fail-closed' else '' }}>fail-closed (Giữ khóa)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <button type="submit" class="btn btn-primary">Lưu Chính sách &amp; Phát hành (Ký HMAC)</button>
+</form>
+{% endblock %}

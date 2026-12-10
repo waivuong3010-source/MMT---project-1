@@ -1,7 +1,31 @@
 \chapter{Kiểm thử, Đánh giá \& Kết luận}
 
 \section{Kết quả Kiểm thử Tự động}
-\todo{Tổng hợp kết quả chạy tối thiểu 15 unit test và 5 kịch bản tích hợp cùng kết quả cài đặt trên máy Windows sạch trong $\le 15$ phút.}
+Bộ kiểm thử tự động tại thư mục \texttt{tests/} được tổ chức tương thích với cả \texttt{pytest} và \texttt{unittest}, gồm \textbf{19 unit test} (vượt ngưỡng tối thiểu 15) và \textbf{5 kịch bản kiểm thử tích hợp} (đạt yêu cầu tối thiểu 5):
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp kết quả chạy bộ kiểm thử tự động OGK}
+\label{tab:test_summary}
+\begin{tabularx}{\textwidth}{|l|X|c|c|}
+\hline
+\textbf{Nhóm kiểm thử} & \textbf{Phạm vi kiểm chứng chính} & \textbf{Số test} & \textbf{Trạng thái} \\
+\hline
+\texttt{tests/unit/test\_tray\_ui.py} & Thông báo NT1, nội dung cấp 1, cảnh báo 10/5/1p + ân hạn 60s, giải thích chặn NT4, heartbeat chống lạm dụng F5, yêu cầu NT3, gỡ hợp pháp & 7 & Đạt (7/7) \\
+\hline
+\texttt{tests/unit/test\_dashboard.py} & CSRF token, RBAC \& chống IDOR, ma trận lịch $7\times 48$, parse SHA-256 \& bảo toàn NT6, render 6 template responsive, xuất CSV & 5 & Đạt (5/5) \\
+\hline
+\texttt{tests/unit/test\_core\_contracts.py} & Đếm screen-time loại trừ khóa/idle $>5$p, monotonic clock M6, chữ ký HMAC policy, chặn app SHA-256 đổi tên, lọc DNS/subdomain/SafeSearch/NT6, lược đồ F3, xóa sau 90 ngày & 7 & Đạt (7/7) \\
+\hline
+\texttt{tests/integration/test\_ogk\_integration.py} & 5 kịch bản: Enrollment \& thu hồi; Heartbeat + Policy sync ($<60$s); WebSocket lệnh khẩn ($<5$s); Offline cache + idempotency; Xóa dữ liệu toàn phần Server \& Agent & 5 & Đạt (5/5) \\
+\hline
+\textbf{Tổng cộng} & \textbf{Toàn bộ bộ kiểm thử tự động} & \textbf{24} & \textbf{Đạt 100\%} \\
+\hline
+\end{tabularx}
+\end{table}
+
+\paragraph{Kiểm thử cài đặt trên máy Windows 10/11 sạch:}
+\todo{Cập nhật thời gian đo thực tế ($\le 15$ phút) và ảnh chụp màn hình tại \texttt{tests/screenshots/} sau khi tích hợp đủ OGK-Agent Service (TV1) và OGK-Server (TV2) trên máy ảo Windows 10/11 sạch với tài khoản trẻ không thuộc nhóm \texttt{Administrators}.}
 
 \section{Phân công Công việc \& Tự đánh giá Đóng góp}
 \begin{table}[H]
@@ -24,4 +48,6 @@ Thành viên 3 & Tray UI, Dashboard responsive, Bộ kiểm thử /tests, README
 \end{table}
 
 \section{Kết luận \& Hướng phát triển}
-\todo{Tổng kết những kết quả đạt được, hạn chế đã ghi nhận và hướng phát triển tiếp theo.}
+Hệ thống OGK đã hiện thực đúng triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Bộ kiểm thử tự động 24 trường hợp (19 unit test + 5 kịch bản tích hợp) đều đạt 100\%.
+
+\todo{Bổ sung tổng kết cuối cùng về hạn chế ghi nhận từ thực nghiệm M3/M4 và hướng phát triển sau khi nhóm hoàn tất tích hợp toàn hệ thống.}

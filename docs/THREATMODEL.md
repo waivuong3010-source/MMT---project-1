@@ -1,29 +1,66 @@
 # Mô hình Mối đe dọa & Kiểm thử Bảo mật (THREATMODEL.md)
 
+> Phạm vi: OGK-Agent (Windows), OGK-Server (FastAPI) và Dashboard. Phương pháp: STRIDE theo luồng dữ liệu
+> Agent ↔ Server ↔ Dashboard, đối chiếu checklist OWASP ASVS 4.0 (mức L1, một phần L2).
+> Cột **Kiểm chứng** trỏ tới test tự động trong `tests/` để giảng viên chạy lại.
+
 ## 1. Phạm vi sử dụng hợp pháp & Nguyên tắc chống lạm dụng
-- Sản phẩm chỉ dùng trong phạm vi gia đình (cha mẹ quản lý máy tính của con dưới độ tuổi vị thành niên) với sự đồng thuận khi ghép đôi thiết bị (enrollment).
-- **Chống stalkerware:** Không có chế độ ẩn; nếu không thể hiển thị biểu tượng khay hệ thống (Tray UI), Agent bắt buộc tự dừng.
+- Sản phẩm **chỉ** dùng trong gia đình: cha/mẹ (người giám hộ hợp pháp) quản lý máy tính của con **dưới 16 tuổi**,
+  với sự đồng ý được ghi nhận tại bước ghép đôi (enrollment): ai tạo mã, lúc nào, từ IP nào (`audit_logs`, `devices.consent_*`).
+- **Không** dùng để theo dõi người trưởng thành (vợ/chồng, nhân viên, người thuê nhà…). Việc đó có thể vi phạm
+  Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân và Điều 159 Bộ luật Hình sự (xâm phạm bí mật thư tín…).
+- Trẻ từ đủ 7 tuổi được thông báo và đồng ý (Điều 20 NĐ 13/2023) qua màn hình minh bạch của Tray UI.
+- **Chống stalkerware:** không có chế độ ẩn; nếu Tray UI không hiển thị được biểu tượng, Agent tự dừng;
+  không thu thập nội dung, phím gõ, ảnh màn hình, URL đầy đủ hay tiêu đề cửa sổ (máy chủ **từ chối** trường ngoài lược đồ F3).
 
-## 2. Phân tích STRIDE (Yêu cầu tối thiểu 8 mối đe dọa)
+## 2. Tài sản cần bảo vệ & Ranh giới tin cậy
+| Tài sản | Nơi lưu | Biện pháp chính |
+| :--- | :--- | :--- |
+| Mật khẩu phụ huynh | `users.password_hash` | Argon2id (t=3, m=64 MiB, p=2), ≥ 10 ký tự |
+| Phiên dashboard | Cookie `ogk_session` + `web_sessions` | Chỉ lưu SHA-256 token; HttpOnly, Secure, SameSite=Lax, 12 giờ, thu hồi phía server |
+| Token thiết bị | `device_tokens` | Chỉ lưu SHA-256; access 15 phút, refresh 30 ngày xoay vòng, thu hồi khi gỡ |
+| Chính sách | `policies` + cache Agent | HMAC-SHA256, `policy_version` tăng dần, Agent chặn hạ cấp |
+| Dữ liệu trẻ nhập tự do (tên, lý do) | `*_enc` | AES-256-GCM, khóa `OGK_AES_KEY` từ env, AAD theo trường |
+| Fingerprint thiết bị, mã ghép | `devices.fingerprint_hash`, `enroll_codes.code_hash` | HMAC-SHA256 với pepper `OGK_DEVICE_PEPPER` |
 
-> *Bắt buộc bao gồm kịch bản "chính trẻ là người tấn công" và "sản phẩm bị lạm dụng để theo dõi người lớn (stalkerware)".*
+Ranh giới tin cậy: (1) Internet/LAN giữa Agent và Server; (2) trình duyệt phụ huynh ↔ Server; (3) tài khoản Windows của trẻ ↔ Service `SYSTEM`.
 
-| # | Nhóm STRIDE | Mối đe dọa / Kịch bản | Đối tượng liên quan | Mức độ | Biện pháp giảm thiểu trong thiết kế | Trạng thái / Giới hạn còn lại |
+## 3. Phân tích STRIDE (10 mối đe dọa)
+
+> Bao gồm kịch bản **"chính trẻ là người tấn công"** (#2, #3, #7, #10) và **"sản phẩm bị lạm dụng để theo dõi người lớn (stalkerware)"** (#6).
+
+| # | STRIDE | Mối đe dọa / Kịch bản | Đối tượng | Mức | Biện pháp đã hiện thực | Kiểm chứng / Giới hạn còn lại |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **S**poofing | Kẻ tấn công giả mạo OGK-Server (MITM) để đẩy chính sách giả hoặc đánh cắp token | Agent ↔ Server | Cao | TLS 1.2+ và **Certificate Pinning** trên Agent; từ chối kết nối nếu chứng chỉ không khớp | TODO: Kiểm thử trong lab |
-| 2 | **T**ampering | **Chính trẻ là người tấn công:** Sửa tệp cấu hình/cache cục bộ trong `ProgramData` hoặc chỉnh lùi đồng hồ hệ thống để tăng giờ chơi | OGK-Agent (Local) | Cao | Tài khoản trẻ không thuộc `Administrators`; đặt ACL chỉ `SYSTEM`/`Administrators` được ghi; dùng **monotonic clock** + đối chiếu giờ server mỗi heartbeat; kiểm tra HMAC của Policy | Trẻ có quyền Admin cục bộ hoặc boot USB vẫn có thể can thiệp (phân tích tại M3) |
-| 3 | **T**ampering | Trẻ đổi tên file `.exe` (vd: `game.exe` → `notepad.exe`) hoặc đổi DNS sang `8.8.8.8` / bật DoH để vượt rào | App Controller & DNS Proxy | Trung bình | Đối chiếu app bằng **SHA-256** thay vì chỉ tên file; chặn điểm cuối DoH phổ biến, trả NXDOMAIN cho canary, khóa/chuyển hướng cấu hình DNS | Ghi nhận giới hạn với VPN/DoT ngoài tầm kiểm soát DNS thuần túy (M3) |
-| 4 | **R**epudiation | Phụ huynh hoặc người dùng chối bỏ việc thay đổi luật chặn/mở khóa hoặc gỡ cài đặt trái phép | Dashboard & Server | Trung bình | **Audit log** ghi đầy đủ: ai, lúc nào, IP, giá trị cũ/mới; trẻ được quyền xem log; gỡ cài đặt hợp pháp phải nhập mật khẩu phụ huynh và ghi sự kiện | TODO: Kiểm thử |
-| 5 | **I**nformation Disclosure | Truy cập chéo dữ liệu trẻ em của gia đình khác (IDOR) hoặc lộ dữ liệu nhạy cảm nếu CSDL bị đánh cắp | OGK-Server API & DB | Cao | Phân quyền RBAC (`parent`, `child-view`, `admin`), kiểm tra quyền sở hữu tại tầng truy vấn; mã hóa trường nhạy cảm bằng **AES-GCM** (khóa từ env/DPAPI) | TODO: Unit & integration test IDOR |
-| 6 | **I**nformation Disclosure | **Lạm dụng theo dõi người lớn (Stalkerware):** Cài lén phần mềm để theo dõi vợ/chồng hoặc nhân viên | Toàn hệ thống | Nghiêm trọng | Không có chế độ ẩn; Tray UI luôn hiển thị; thông báo khi khởi động; không thu thập nội dung/keystroke/screenshot; enrollment yêu cầu thao tác ghép mã 8 ký tự | Nêu rõ trách nhiệm pháp lý trong `PRIVACY.md` |
-| 7 | **D**enial of Service | **Chính trẻ là người tấn công:** Cố tình kill tiến trình Agent hoặc spam yêu cầu xin thêm giờ / brute-force mật khẩu phụ huynh | Agent Service & Server Auth | Trung bình | Service chạy dưới `LocalSystem` với SCM Recovery Options tự khởi động lại; Rate limit theo IP, khóa 15 phút sau 5 lần đăng nhập sai | Tài khoản không có quyền Admin không thể stop service `LocalSystem` |
-| 8 | **E**levation of Privilege | Khai thác lỗ hổng giao tiếp cục bộ (Named Pipe / `127.0.0.1`) giữa Tray UI (user) và Service (`SYSTEM`) để thực thi lệnh trái phép | IPC nội bộ trên Windows | Cao | Xác thực token cục bộ hoặc kiểm tra quyền ACL trên Named Pipe; chỉ cho phép tập lệnh hẹp (đọc trạng thái, gửi yêu cầu xin giờ) | TODO: Audit IPC endpoints |
+| 1 | **S**poofing | MITM giả mạo OGK-Server để đẩy chính sách giả hoặc đánh cắp token | Agent ↔ Server | Cao | TLS 1.2+ (`run_server.py`, TLS 1.1 bị từ chối); Agent ghim chứng chỉ SHA-256 (`sync_client.verify_cert_sha256_pin`); chính sách ký HMAC nên dù lọt TLS vẫn không sửa được nội dung | Đã thử: client TLS 1.1 bị từ chối, TLS 1.3 thành công. Giới hạn: khóa HMAC đối xứng nằm trên máy trẻ (xem #2) |
+| 2 | **T**ampering | **Trẻ tấn công:** sửa cache chính sách trong `ProgramData` để tăng quota | Agent cục bộ | Cao | ACL `ProgramData\OGK-Agent` chỉ SYSTEM/Administrators ghi; chính sách ký HMAC-SHA256, Agent từ chối bản bị sửa và bản có `policy_version` thấp hơn | `test_server_policy_hmac_is_accepted_by_agent_and_rejects_tampering`. Giới hạn: trẻ có quyền Admin đọc được khóa HMAC → hướng nâng cấp: chữ ký Ed25519 (khóa riêng chỉ ở server) |
+| 3 | **T**ampering | **Trẻ tấn công:** lùi đồng hồ hệ thống, đổi tên `.exe`, đổi DNS/bật DoH | Agent | Trung bình | Đồng hồ đơn điệu + server trả `server_utc_ts`, tính `clock_skew_sec` mỗi heartbeat và cảnh báo khi lệch > 120 s; chặn app theo SHA-256 (server bắt buộc kèm SHA-256); danh sách 20 điểm cuối DoH (`doh_bypass`) được đẩy xuống Agent | `test_e2e_1_*` (chặn subdomain), `test_default_policy_blocks_test_set_with_zero_false_positive`. Giới hạn: VPN/DoT tự cấu hình (phân tích M3) |
+| 4 | **R**epudiation | Phụ huynh chối đã đổi luật/khóa máy; gỡ cài đặt trái phép | Server | Trung bình | `audit_logs` ghi **ai, lúc nào, IP nào, giá trị cũ → mới** cho mọi thao tác ghi (policy, lệnh khẩn, duyệt yêu cầu, thu hồi, xóa dữ liệu, đăng nhập/khóa tài khoản); trẻ xem được (NT5); gỡ hợp pháp cần mật khẩu phụ huynh và ghi `uninstall_authorized/denied` | `test_policy_validation_protects_nt6_and_requires_sha256` (kiểm old/new/IP). Giới hạn: admin CSDL có thể sửa log — hướng nâng cấp: chuỗi băm (hash chain) |
+| 5 | **I**nfo Disclosure | **IDOR:** phụ huynh gia đình khác hoặc tài khoản trẻ đọc dữ liệu trẻ khác bằng cách đổi `child_id` | Server API | Cao | Kiểm tra sở hữu **trong câu truy vấn** (`owned_children_stmt`, `get_owned_child`, `get_owned_device`), trả 404 để không lộ sự tồn tại; RBAC 3 vai trò; `child_id`/`device_id` của sự kiện lấy từ token, không tin client | `test_idor_other_parent_and_child_view_cannot_cross_access` |
+| 6 | **I**nfo Disclosure | **Stalkerware:** cài lén để theo dõi vợ/chồng/nhân viên | Toàn hệ thống | Nghiêm trọng | Không chế độ ẩn; Tray UI bắt buộc + Agent tự dừng nếu mất icon; thông báo khi khởi động; tối thiểu dữ liệu (schema F3 `extra="forbid"`, URL rút về tên miền cấp 2, đường dẫn app rút về tên tệp); không có tính năng đọc tin nhắn/keylog/screenshot; tài liệu nêu rõ phạm vi hợp pháp | `test_event_schema_rejects_extra_fields_and_minimizes_subject`. Giới hạn: không ngăn được người cố tình nói dối khi tự nhận là phụ huynh |
+| 7 | **D**oS | **Trẻ tấn công:** brute-force mật khẩu phụ huynh, spam "Xin thêm giờ", dò mã ghép đôi | Server Auth/API | Trung bình | Khóa tạm 15 phút sau 5 lần sai; rate limit theo IP (login 20/phút, enroll 10/phút, chung 600/phút); yêu cầu của trẻ 6/phút/thiết bị; mã ghép 32⁸ ≈ 1,1·10¹² tổ hợp, dùng 1 lần, hạn 10 phút | `test_login_lockout_15_minutes_after_5_failures`, `test_login_rate_limit_per_ip`, `test_enroll_code_single_use_and_expires_after_10_minutes`. Giới hạn: rate limit trong bộ nhớ (1 tiến trình) |
+| 8 | **E**oP | Khai thác IPC cục bộ (Tray UI user ↔ Service SYSTEM) để chạy lệnh trái phép | Windows IPC | Cao | Chỉ lắng nghe `127.0.0.1` + token cục bộ so sánh hằng thời gian; tập lệnh hẹp (đọc trạng thái, gửi yêu cầu) | Test IPC của TV1 (`test_service_ipc.py`) |
+| 9 | **S**poofing / **T** | **CSRF / chiếm phiên dashboard:** trang độc dụ phụ huynh bấm "mở khóa" hoặc đánh cắp cookie | Dashboard | Cao | Synchronizer token gắn với phiên server cho mọi thao tác ghi; double-submit cookie cho form đăng nhập; cookie HttpOnly+Secure+SameSite=Lax; CSP `default-src 'self'`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`; đăng xuất hủy phiên phía server | `test_login_requires_csrf_and_logout_revokes_session_server_side`, `test_session_cookie_flags`, `test_e2e_7_dashboard_html_login_and_pages` |
+| 10 | **I**nfo Disclosure / **E** | **Trẻ tấn công:** dùng token thiết bị lấy được trên máy để giả mạo thiết bị khác, gửi sự kiện giả hoặc tự duyệt yêu cầu | Server API | Trung bình | Token gắn cứng với `device_id`; heartbeat sai `device_id` → 403; token thiết bị không có quyền gọi API phụ huynh (duyệt yêu cầu, đổi policy cần phiên + CSRF); thu hồi thiết bị → 401 ngay | `test_e2e_1_enroll_heartbeat_hmac_policy_and_revoke`, `test_e2e_6_*`. Giới hạn: trẻ có token vẫn gửi được sự kiện giả *của chính mình* |
 
----
+## 4. Checklist OWASP ASVS (OGK-Server & Dashboard)
+- [x] **V2.1 Mật khẩu:** tối thiểu 10 ký tự (`validate_password_policy`). 
+- [x] **V2.4 Lưu mật khẩu:** Argon2id qua `argon2-cffi` (tham số OWASP). 
+- [x] **V2.2 Chống tấn công tự động:** khóa 15 phút sau 5 lần sai + rate limit theo IP; so sánh băm giả khi sai tên đăng nhập (chống dò tài khoản theo thời gian). 
+- [x] **V3.2/3.4 Cookie phiên:** `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age=43200` (12 giờ). 
+- [x] **V3.3 Hủy phiên:** đăng xuất đặt `revoked_at` phía server; cookie cũ dùng lại → 401. 
+- [x] **V4.1/4.2 Kiểm soát truy cập:** RBAC `parent`/`child-view`/`admin`; kiểm tra sở hữu tại tầng truy vấn, trả 404 (chống IDOR). 
+- [x] **V4.2.2 CSRF:** token gắn phiên cho mọi POST/PUT; form đăng nhập dùng double-submit cookie. 
+- [x] **V5.1 Kiểm tra đầu vào:** Pydantic + kiểm tra nghiệp vụ (ma trận 7×48, SHA-256 64 hex, tên miền hợp lệ, enum sự kiện, chặn trường lạ). 
+- [x] **V6.2 Mật mã lưu trữ:** AES-256-GCM (nonce 96-bit ngẫu nhiên, AAD theo trường); khóa từ env, không hardcode; `OGK_ENV=production` từ chối khởi động khi thiếu khóa. 
+- [x] **V7.1 Nhật ký:** audit log không chứa mật khẩu/token; trẻ xem log không thấy IP phụ huynh. 
+- [x] **V8.3 Dữ liệu nhạy cảm:** tối thiểu hóa (F3), tự xóa sau 90 ngày, nút "Xóa toàn bộ dữ liệu của con tôi". 
+- [x] **V9.1 Truyền tải:** TLS 1.2+ (đã kiểm: TLS 1.1 bị từ chối), HSTS; Agent ghim chứng chỉ. 
+- [x] **V13.2 API:** token thiết bị Bearer ngắn hạn, refresh xoay vòng, danh sách thu hồi. 
+- [x] **V14.4 HTTP headers:** CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-store`. 
+- [ ] **V2.8 MFA (TOTP):** chưa hiện thực (điểm cộng, hướng phát triển). 
+- [ ] **V7.3 Bảo vệ log toàn vẹn:** chưa có hash chain cho audit log.
 
-## 3. Checklist OWASP ASVS (Áp dụng cho OGK-Server & Dashboard)
-- [ ] **V2 (Authentication):** Băm mật khẩu Argon2id/scrypt, tối thiểu 10 ký tự, khóa tạm 15 phút sau 5 lần sai, rate limit theo IP.
-- [ ] **V3 (Session Management):** Cookie `HttpOnly`, `Secure`, `SameSite=Lax`; hạn phiên 12 giờ; đăng xuất hủy phiên phía server; chống CSRF cho mọi thao tác ghi.
-- [ ] **V4 (Access Control):** Kiểm tra sở hữu ở tầng truy vấn cho mọi endpoint (`parent`, `child-view`, `admin`), chống IDOR.
-- [ ] **V6 (Stored Cryptography):** AES-GCM cho trường nhạy cảm; khóa lấy từ env/DPAPI, không hardcode trong mã nguồn.
-- [ ] **V9 (Communication):** TLS 1.2+ và certificate pinning phía agent.
+## 5. Rủi ro chấp nhận (có nêu rõ giới hạn)
+1. Trẻ có quyền Administrators cục bộ, khởi động từ USB hoặc vào Safe Mode có thể vô hiệu hóa Agent → yêu cầu tài khoản trẻ **không** thuộc Administrators (README_SERVICE.md), phân tích chi tiết ở M3.
+2. Khóa HMAC đối xứng phải có trên Agent để xác minh → kẻ có quyền Admin đọc được. Hướng nâng cấp: Ed25519.
+3. Rate limit & hub WebSocket nằm trong bộ nhớ một tiến trình — đủ cho lab, cần Redis nếu chạy nhiều worker.

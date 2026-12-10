@@ -52,33 +52,33 @@
 ## Phần 2 — Thành viên 2: Backend Server, Bảo mật & Dữ liệu
 
 ### Khung FastAPI, CSDL & Xác thực
-- [ ] Thiết lập `server/app/config.py` (đọc khóa từ biến môi trường, không hardcode) và `database.py` (SQLAlchemy + SQLite chế độ `WAL` + thư mục `migrations/`).
-- [ ] Thiết kế `models.py`: hỗ trợ mô hình `1 phụ huynh : n trẻ : m thiết bị`, bảng chính sách, sự kiện (đúng 7 trường lược đồ F3), yêu cầu của trẻ, thiết bị & nhật ký kiểm toán (`audit_logs`).
-- [ ] Hiện thực `security.py` & `routers/auth.py`:
-  - [ ] Băm mật khẩu bằng **Argon2id** hoặc **scrypt**, tối thiểu 10 ký tự.
-  - [ ] Khóa tạm 15 phút sau 5 lần đăng nhập sai; rate limit theo IP.
-  - [ ] Phiên làm việc: Cookie `HttpOnly`, `Secure`, `SameSite=Lax`, hạn 12 giờ, đăng xuất hủy phiên phía server, chống **CSRF** cho mọi thao tác ghi.
-  - [ ] Phân quyền 3 vai trò (`parent`, `child-view`, `admin`) và kiểm tra quyền sở hữu ở tầng truy vấn chống **IDOR**.
+- [x] Thiết lập `server/app/config.py` (đọc khóa từ biến môi trường, không hardcode) và `database.py` (SQLAlchemy + SQLite chế độ `WAL` + thư mục `migrations/`).
+- [x] Thiết kế `models.py`: hỗ trợ mô hình `1 phụ huynh : n trẻ : m thiết bị`, bảng chính sách, sự kiện (đúng 7 trường lược đồ F3), yêu cầu của trẻ, thiết bị & nhật ký kiểm toán (`audit_logs`).
+- [x] Hiện thực `security.py` & `routers/auth.py`:
+  - [x] Băm mật khẩu bằng **Argon2id** hoặc **scrypt**, tối thiểu 10 ký tự.
+  - [x] Khóa tạm 15 phút sau 5 lần đăng nhập sai; rate limit theo IP.
+  - [x] Phiên làm việc: Cookie `HttpOnly`, `Secure`, `SameSite=Lax`, hạn 12 giờ, đăng xuất hủy phiên phía server, chống **CSRF** cho mọi thao tác ghi.
+  - [x] Phân quyền 3 vai trò (`parent`, `child-view`, `admin`) và kiểm tra quyền sở hữu ở tầng truy vấn chống **IDOR**.
 
 ### API Đồng bộ, Mã hóa, Audit & Dữ liệu mẫu
-- [ ] Hiện thực `routers/enroll.py`: tạo mã ghép 8 ký tự (hạn 10 phút), xác nhận ghép đôi (ghi nhận sự đồng ý của cha mẹ), cấp `access_token` (15 phút) + `refresh_token`, hỗ trợ thu hồi khi gỡ thiết bị.
-- [ ] Hiện thực `routers/policy.py`: CRUD chính sách, tự tăng `policy_version`, ký toàn vẹn bằng **HMAC** trước khi phát hành.
-- [ ] Hiện thực `routers/events.py`: nhận `/heartbeat` (60s), trả `latest_policy_version` + `server_utc_ts` + lệnh chờ; nhận lô `/events` có chống trùng (`idempotency_key`).
-- [ ] Hiện thực `routers/commands.py`: WebSocket đẩy lệnh khẩn (khóa ngay, mở khóa, +15 phút, xóa dữ liệu) với độ trễ `< 5 giây`.
-- [ ] Hiện thực `routers/reports.py` & `routers/audit.py`:
-  - [ ] Tổng hợp báo cáo ngày/tuần, top 10 app/domain, số lần chặn, danh sách yêu cầu của trẻ.
-  - [ ] Ghi **Audit Log** đầy đủ (ai, lúc nào, IP, giá trị cũ và mới) và mở endpoint cho vai trò `child-view` xem (NT5).
-  - [ ] Mã hóa trường nhạy cảm trong DB bằng **AES-GCM**; băm bí mật thiết bị.
-  - [ ] Tác vụ định kỳ tự động xóa dữ liệu quá **90 ngày** & API **"Xóa toàn bộ dữ liệu của con tôi"** (xóa trên server + đẩy lệnh xóa cache agent).
-- [ ] Hoàn thiện `server/seed/`:
-  - [ ] `seed_data.py` tạo tài khoản demo (`parent`, `child-view`, `admin`) và dữ liệu mẫu.
-  - [ ] `domain_categories.csv`: tối thiểu **200 mục** thuộc 6 nhóm + chính sách mặc định trẻ 6–11 tuổi.
-  - [ ] `test_domains.csv`: bộ 60 tên miền kiểm thử an toàn theo Phụ lục (20 giáo dục, 10 giải trí, 8 MXH, 7 game, 5 DoH, 10 mô phỏng trung tính — **tuyệt đối không dùng tên miền người lớn thật**).
+- [x] Hiện thực `routers/enroll.py`: tạo mã ghép 8 ký tự (hạn 10 phút), xác nhận ghép đôi (ghi nhận sự đồng ý của cha mẹ), cấp `access_token` (15 phút) + `refresh_token`, hỗ trợ thu hồi khi gỡ thiết bị.
+- [x] Hiện thực `routers/policy.py`: CRUD chính sách, tự tăng `policy_version`, ký toàn vẹn bằng **HMAC** trước khi phát hành.
+- [x] Hiện thực `routers/events.py`: nhận `/heartbeat` (60s), trả `latest_policy_version` + `server_utc_ts` + lệnh chờ; nhận lô `/events` có chống trùng (`idempotency_key`).
+- [x] Hiện thực `routers/commands.py`: WebSocket đẩy lệnh khẩn (khóa ngay, mở khóa, +15 phút, xóa dữ liệu) với độ trễ `< 5 giây`.
+- [x] Hiện thực `routers/reports.py` & `routers/audit.py`:
+  - [x] Tổng hợp báo cáo ngày/tuần, top 10 app/domain, số lần chặn, danh sách yêu cầu của trẻ.
+  - [x] Ghi **Audit Log** đầy đủ (ai, lúc nào, IP, giá trị cũ và mới) và mở endpoint cho vai trò `child-view` xem (NT5).
+  - [x] Mã hóa trường nhạy cảm trong DB bằng **AES-GCM**; băm bí mật thiết bị.
+  - [x] Tác vụ định kỳ tự động xóa dữ liệu quá **90 ngày** & API **"Xóa toàn bộ dữ liệu của con tôi"** (xóa trên server + đẩy lệnh xóa cache agent).
+- [x] Hoàn thiện `server/seed/`:
+  - [x] `seed_data.py` tạo tài khoản demo (`parent`, `child-view`, `admin`) và dữ liệu mẫu.
+  - [x] `domain_categories.csv`: tối thiểu **200 mục** thuộc 6 nhóm + chính sách mặc định trẻ 6–11 tuổi.
+  - [x] `test_domains.csv`: bộ 60 tên miền kiểm thử an toàn theo Phụ lục (20 giáo dục, 10 giải trí, 8 MXH, 7 game, 5 DoH, 10 mô phỏng trung tính — **tuyệt đối không dùng tên miền người lớn thật**).
 
 ### Tài liệu Bảo mật & Pháp lý
-- [ ] Hoàn thiện [THREATMODEL.md](THREATMODEL.md): bảng STRIDE tối thiểu 8 mối đe dọa (có kịch bản *trẻ tấn công* và *stalkerware*) + kiểm tra checklist OWASP ASVS.
-- [ ] Hoàn thiện [PRIVACY.md](PRIVACY.md): rà soát từng trường dữ liệu ↔ mục đích ↔ thời hạn ↔ người xem và trau chuốt phiên bản dành cho trẻ cấp 1.
-- [ ] Viết phần Server, Bảo mật & Vận dụng pháp lý (NĐ 13/2023, Luật Trẻ em/ANM) bằng LaTeX trong `docs/latex/main_report/main.tex`.
+- [x] Hoàn thiện [THREATMODEL.md](THREATMODEL.md): bảng STRIDE tối thiểu 8 mối đe dọa (có kịch bản *trẻ tấn công* và *stalkerware*) + kiểm tra checklist OWASP ASVS.
+- [x] Hoàn thiện [PRIVACY.md](PRIVACY.md): rà soát từng trường dữ liệu ↔ mục đích ↔ thời hạn ↔ người xem và trau chuốt phiên bản dành cho trẻ cấp 1.
+- [x] Viết phần Server, Bảo mật & Vận dụng pháp lý (NĐ 13/2023, Luật Trẻ em/ANM) bằng LaTeX trong `docs/latex/main_report/main.tex`.
 
 ---
 

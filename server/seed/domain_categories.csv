@@ -1,3 +1,235 @@
-domain,category,default_action_6_11,note
-111.gov.vn,education,allow_permanent,Tong dai quoc gia bao ve tre em 111 (NT6)
-example.edu,education,allow,Mien mau giao duc
+domain,category,tag,default_action_6_11,note
+111.gov.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+tongdai111.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+chinhphu.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+moet.gov.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+csdl.moet.gov.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+vnedu.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+hcm.edu.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+hanoi.edu.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+bocongan.gov.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+moh.gov.vn,education,nt6_permanent,allow_permanent,NT6 - bao ve tre em / khan cap / cong giao duc
+olm.vn,education,,allow,Nen tang hoc truc tuyen VN
+hocmai.vn,education,,allow,Nen tang hoc truc tuyen VN
+vietjack.com,education,,allow,Nen tang hoc truc tuyen VN
+loigiaihay.com,education,,allow,Nen tang hoc truc tuyen VN
+hoc247.net,education,,allow,Nen tang hoc truc tuyen VN
+vndoc.com,education,,allow,Nen tang hoc truc tuyen VN
+violet.vn,education,,allow,Nen tang hoc truc tuyen VN
+vuihoc.vn,education,,allow,Nen tang hoc truc tuyen VN
+monkey.edu.vn,education,,allow,Nen tang hoc truc tuyen VN
+tienganh123.com,education,,allow,Nen tang hoc truc tuyen VN
+k12online.vn,education,,allow,Nen tang hoc truc tuyen VN
+smas.edu.vn,education,,allow,Nen tang hoc truc tuyen VN
+tratu.soha.vn,education,,allow,Nen tang hoc truc tuyen VN
+vdict.com,education,,allow,Nen tang hoc truc tuyen VN
+rung.vn,education,,allow,Nen tang hoc truc tuyen VN
+hcmus.edu.vn,education,,allow,Truong hoc / dai hoc
+vnu.edu.vn,education,,allow,Truong hoc / dai hoc
+vnuhcm.edu.vn,education,,allow,Truong hoc / dai hoc
+hust.edu.vn,education,,allow,Truong hoc / dai hoc
+hcmut.edu.vn,education,,allow,Truong hoc / dai hoc
+uit.edu.vn,education,,allow,Truong hoc / dai hoc
+ueh.edu.vn,education,,allow,Truong hoc / dai hoc
+ptit.edu.vn,education,,allow,Truong hoc / dai hoc
+hnue.edu.vn,education,,allow,Truong hoc / dai hoc
+hcmue.edu.vn,education,,allow,Truong hoc / dai hoc
+fpt.edu.vn,education,,allow,Truong hoc / dai hoc
+ctu.edu.vn,education,,allow,Truong hoc / dai hoc
+khanacademy.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+wikipedia.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+wikimedia.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+wiktionary.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+scratch.mit.edu,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+code.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+duolingo.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+britannica.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+mathsisfun.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+coursera.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+edx.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+quizlet.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+kahoot.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+kahoot.it,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+geogebra.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+desmos.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+typing.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+abcya.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+starfall.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+ixl.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+brainpop.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+ducksters.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+kids.nationalgeographic.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+oxfordlearnersdictionaries.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+dictionary.cambridge.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+merriam-webster.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+gutenberg.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+archive.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+openlibrary.org,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+storyweaver.org.in,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+classroom.google.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+teams.microsoft.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+zoom.us,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+canva.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+office.com,education,,allow,Hoc lieu quoc te / tu dien / thu vien so
+youtubekids.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+pbskids.org,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+sesamestreet.org,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+nickjr.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+cartoonnetwork.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+webtoons.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+disneyplus.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+nhaccuatui.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+zingmp3.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+spotify.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+soundcloud.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+fptplay.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+vieon.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+tv360.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+galaxyplay.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+keeng.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+mytv.com.vn,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+netflix.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+primevideo.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+vimeo.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+dailymotion.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+twitch.tv,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+bilibili.tv,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+wetv.vip,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+iq.com,entertainment,,allow,Giai tri phu hop lua tuoi (gioi han thoi gian)
+youtube.com,entertainment,safesearch,allow,Video - ep che do han che qua DNS (SafeSearch)
+youtube-nocookie.com,entertainment,safesearch,allow,Video - ep che do han che qua DNS (SafeSearch)
+ytimg.com,entertainment,safesearch,allow,Video - ep che do han che qua DNS (SafeSearch)
+facebook.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+fbcdn.net,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+messenger.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+instagram.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+cdninstagram.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+tiktok.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+tiktokcdn.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+twitter.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+x.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+twimg.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+snapchat.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+reddit.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+redditmedia.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+discord.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+discord.gg,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+discordapp.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+threads.net,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+pinterest.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+tumblr.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+telegram.org,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+t.me,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+linkedin.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+quora.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+weibo.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+vk.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+zalo.me,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+lotus.vn,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+gapo.vn,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+likee.video,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+bereal.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+kik.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+line.me,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+whatsapp.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+viber.com,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+bsky.app,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+mastodon.social,social,,block,Mang xa hoi - mac dinh chan voi tre 6-11 (dieu khoan >=13 tuoi)
+roblox.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+rbxcdn.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+minecraft.net,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+steampowered.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+steamcommunity.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+epicgames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+fortnite.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+garena.vn,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+garena.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+ea.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+riotgames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+leagueoflegends.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+playvalorant.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+blizzard.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+battle.net,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+ubisoft.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+poki.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+friv.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+y8.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+miniclip.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+crazygames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+coolmathgames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+agame.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+kizi.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+armorgames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+kongregate.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+itch.io,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+gamevui.vn,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+vnggames.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+pubg.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+mobilelegends.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+supercell.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+chess.com,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+lichess.org,games,,block,Tro choi truc tuyen - mac dinh chan voi 6-11 (phu huynh co the mo theo ngan sach)
+restricted-sim-01.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-02.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-03.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-04.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-05.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-06.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-07.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-08.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-09.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-10.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-11.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-sim-12.test,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+blocked-sim.example,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+restricted-demo.example,adult_sim,,block,Ten mien MO PHONG trung tinh (khong phai noi dung that)
+wager-sim-01.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+wager-sim-02.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+wager-sim-03.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+wager-sim-04.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+wager-sim-05.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+wager-sim-06.test,adult_sim,gambling_sim,block,Mo phong nhom ca cuoc - ten mien trung tinh .test
+vnexpress.net,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+tuoitre.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+thanhnien.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+dantri.com.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+nhandan.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+vietnamnet.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+baomoi.com,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+vtv.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+vov.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+znews.vn,uncategorized,,allow,Bao dien tu (chua phan loai - cho phep)
+google.com,uncategorized,safesearch,allow,Cong cu tim kiem - ep SafeSearch qua DNS
+google.com.vn,uncategorized,safesearch,allow,Cong cu tim kiem - ep SafeSearch qua DNS
+bing.com,uncategorized,safesearch,allow,Cong cu tim kiem - ep SafeSearch qua DNS
+duckduckgo.com,uncategorized,safesearch,allow,Cong cu tim kiem - ep SafeSearch qua DNS
+microsoft.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+windowsupdate.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+apple.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+github.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+stackoverflow.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+nchmf.gov.vn,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+shopee.vn,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+tiki.vn,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+lazada.vn,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+maps.google.com,uncategorized,,allow,Tien ich / he thong (khong chan de may hoat dong binh thuong)
+dns.google,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.google.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+cloudflare-dns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+mozilla.cloudflare-dns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+chrome.cloudflare-dns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+one.one.one.one,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+doh.opendns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.quad9.net,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.adguard.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.adguard-dns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.nextdns.io,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+doh.cleanbrowsing.org,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+doh.dns.sb,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+doh.mullvad.net,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns.alidns.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+doh.pub,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+freedns.controld.com,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+ordns.he.net,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+dns0.eu,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao
+use-application-dns.net,uncategorized,doh_bypass,block,Diem cuoi DNS-over-HTTPS - chan de chong vuot rao

@@ -54,3 +54,35 @@
 ## 4. Giao tiếp Cục bộ trên máy trẻ (Service <-> Tray UI)
 - Giao thức: `Named Pipe` (`\\.\pipe\OGKAgentPipe`) hoặc `http://127.0.0.1:<port>` kèm local token.
 - Chức năng tối thiểu: lấy thời gian còn lại, nhận thông báo cảnh báo 10/5/1p, nhận sự kiện giải thích lý do chặn (NT4), gửi yêu cầu *"Xin thêm giờ"* / *"Trang bị chặn nhầm"* (NT3), kiểm tra heartbeat của Tray UI (nếu Tray UI không chạy/không hiện icon -> Service tự dừng theo yêu cầu chống lạm dụng).
+
+## 5. Bổ sung từ OGK-Server (Thành viên 2 — đã hiện thực trong `/server`)
+
+### 5.1. Trường mới trong Policy JSON (đều nằm trong phạm vi chữ ký HMAC)
+| Trường | Ý nghĩa | Việc Agent cần làm |
+| :--- | :--- | :--- |
+| `category_blocked_domains` | Danh sách tên miền thuộc các nhóm trong `blocked_categories`, server tính sẵn từ bảng phân loại 234 mục (đã loại NT6 và `allowed_domains`) | `dns_engine.set_category_domains(set(policy["category_blocked_domains"]))` sau mỗi lần `apply_policy` thành công |
+| `allowed_domains` | Ngoại lệ phụ huynh duyệt (ví dụ sau yêu cầu "chặn nhầm") | Đã được loại khỏi 2 danh sách chặn ở server, Agent không cần xử lý thêm |
+| `issued_at` | Thời điểm server ký (UTC ISO) | Tùy chọn: hiển thị/ghi log |
+
+- `blocked_categories` nhận: `education`, `entertainment`, `social`, `games`, `adult_sim` (không phù hợp lứa tuổi — chỉ tên miền mô phỏng), `uncategorized` và nhãn phụ `gambling_sim`, `doh_bypass`. Không cho phép chặn `education`.
+- Canonical HMAC: `json.dumps(policy_bỏ_signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` — **trùng** `agent/src/policy_enforcer.canonical_policy_bytes`. Khóa: biến môi trường `OGK_HMAC_SECRET` giống nhau ở cả hai phía.
+
+### 5.2. Phản hồi các endpoint đồng bộ
+- `POST /enroll` → `{device_id, child_id, policy_id, latest_policy_version, access_token, refresh_token, token_type, expires_in}`.
+- `POST /enroll/refresh` `{refresh_token}` → cặp token mới (token cũ bị thu hồi — xoay vòng). Access token hết hạn sau 15 phút → server trả 401, Agent cần gọi refresh.
+- `POST /heartbeat` → `{latest_policy_version, policy_id, server_utc_ts (epoch giây, float), clock_skew_sec, clock_skew_warning, next_heartbeat_sec, pending_commands:[{command_id, action, issued_at}]}`.
+- `POST /events` → `{ok, accepted, duplicates, rejected}`; tối đa 500 sự kiện/lô; sự kiện có `ts` hỏng, cũ hơn 90 ngày hoặc ở tương lai > 1 ngày bị bỏ qua từng cái (`rejected`) thay vì từ chối cả lô; trường ngoài lược đồ F3 → 422. `device_id`/`child_id` được server lấy từ token.
+- `WS /commands` (header `Authorization: Bearer <access>`) → mỗi tin nhắn `{command_id, action, issued_at}`; lệnh tồn được gửi ngay khi kết nối; đóng mã `4401` khi token sai/thiết bị bị thu hồi.
+
+### 5.3. Endpoint mới cho Agent / Tray UI (NT3, F4)
+- `POST /device/requests` `{kind: "extra_time"|"false_positive", requested_minutes?, subject?, reason}` — Service chuyển tiếp yêu cầu từ IPC `/ipc/requests/*` lên server.
+- `GET /device/requests` — Agent lấy phản hồi của phụ huynh (`status`, `parent_note`) để hiển thị trên Tray UI.
+- `POST /device/uninstall` `{parent_password, reason}` — xác minh mật khẩu phụ huynh, ghi audit `uninstall_authorized/denied`.
+- Khi phụ huynh duyệt "Xin thêm giờ" N phút, server gửi ⌈N/15⌉ lệnh `ADD_15_MIN`.
+
+### 5.4. Endpoint phía Dashboard / phụ huynh
+`GET /auth/csrf`, `POST /auth/login` (form hoặc JSON + CSRF), `POST /auth/logout`, `GET /auth/me`, `GET|POST /children`,
+`GET /children/{id}/devices`, `POST /enroll/code`, `POST /devices/{id}/revoke`, `GET|PUT /policies/{child_id}`,
+`POST /commands/{device_id}`, `GET /reports/summary`, `GET /reports/export.csv`, `GET /requests`,
+`POST /requests/{id}/decide`, `POST /children/{id}/wipe`, `GET /audit`, `POST /admin/purge`.
+Mọi thao tác ghi cần header `X-CSRF-Token` (hoặc trường form `csrf_token`) lấy từ phiên. Trang HTML của `/dashboard` được server render từ template của TV3 với dữ liệu thật (`server/app/routers/web.py`).

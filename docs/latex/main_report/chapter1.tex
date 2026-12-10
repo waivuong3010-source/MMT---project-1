@@ -7,4 +7,27 @@
 \todo{Trình bày biểu hiện cụ thể của 6 nguyên tắc NT1--NT6 và danh mục cấm trong sản phẩm.}
 
 \section{Vận dụng khung pháp lý Việt Nam}
-\todo{Phân tích việc áp dụng Nghị định 13/2023/NĐ-CP \cite{nd13_2023} vào quy trình ghép đôi thiết bị (enrollment), tối thiểu hóa dữ liệu (NT2), thời hạn lưu trữ 90 ngày và quyền xóa toàn bộ dữ liệu.}
+Bảng dưới đây ánh xạ từng quy định pháp lý sang quyết định thiết kế cụ thể trong mã nguồn.
+
+\begin{table}[H]
+\centering
+\caption{Vận dụng khung pháp lý Việt Nam vào thiết kế OGK}
+\label{tab:legal_mapping}
+\begin{tabularx}{\textwidth}{|p{3.4cm}|X|X|}
+\hline
+\textbf{Quy định} & \textbf{Nội dung liên quan} & \textbf{Quyết định thiết kế trong OGK} \\
+\hline
+NĐ 13/2023/NĐ-CP \cite{nd13_2023} -- sự đồng ý & Xử lý dữ liệu cá nhân của trẻ em cần sự đồng ý của cha mẹ/người giám hộ; trẻ từ đủ 7 tuổi cũng phải đồng ý (Điều 20). & Ghép đôi bắt buộc phụ huynh đăng nhập và tạo mã 8 ký tự (hạn 10 phút); server lưu người tạo mã, thời điểm, IP (\texttt{devices.consent\_*}, \texttt{audit\_logs}). Tray UI hiển thị màn hình ``Ứng dụng này ghi nhận gì về em'' khi khởi động (NT1). \\
+\hline
+NĐ 13/2023 -- nguyên tắc xử lý & Giới hạn mục đích, tối thiểu hóa, giới hạn thời gian lưu trữ, quyền xóa dữ liệu. & Lược đồ sự kiện cố định 7 trường, server từ chối trường lạ; URL rút về tên miền cấp hai; tự xóa sau 90 ngày; nút ``Xóa toàn bộ dữ liệu của con tôi'' xóa đồng thời server và Agent; \texttt{docs/PRIVACY.md} nêu mục đích -- thời hạn -- người xem cho từng trường. \\
+\hline
+NĐ 13/2023 -- bảo vệ dữ liệu & Biện pháp kỹ thuật bảo vệ dữ liệu cá nhân, không chuyển cho bên thứ ba khi không có căn cứ. & AES-256-GCM cho trường nhập tự do, Argon2id cho mật khẩu, TLS 1.2+; không gửi dữ liệu tới dịch vụ bên thứ ba nào. \\
+\hline
+Luật Trẻ em 2016 (Điều 21, 54) & Quyền bí mật đời sống riêng tư; trách nhiệm bảo vệ trẻ trên môi trường mạng. & Không đọc tin nhắn, phím gõ, ảnh màn hình; trẻ xem cùng báo cáo và nhật ký thay đổi luật với phụ huynh (NT5); trẻ có kênh ``Xin thêm giờ'' / ``Chặn nhầm'' (NT3). \\
+\hline
+Luật An ninh mạng 2018 (Điều 29) & Bảo vệ trẻ em trên không gian mạng. & Lọc DNS theo 6 nhóm, cưỡng chế SafeSearch; danh sách miễn chặn vĩnh viễn (Tổng đài 111, cổng giáo dục, cơ quan y tế/công an) mà server không cho phép phụ huynh chặn (NT6). \\
+\hline
+Bộ luật Hình sự (Điều 159) & Xâm phạm bí mật thư tín, điện thoại hoặc hình thức trao đổi thông tin riêng tư khác. & Không có chế độ ẩn; Agent tự dừng nếu không hiển thị được biểu tượng; tài liệu nêu rõ chỉ dùng cho con dưới 16 tuổi, cấm theo dõi người trưởng thành (\texttt{docs/THREATMODEL.md}). \\
+\hline
+\end{tabularx}
+\end{table}

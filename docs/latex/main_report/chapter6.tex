@@ -1,7 +1,7 @@
 \chapter{Kiểm thử, Đánh giá \& Kết luận}
 
 \section{Kết quả Kiểm thử Tự động}
-Bộ kiểm thử tự động tại thư mục \texttt{tests/} được tổ chức tương thích với cả \texttt{pytest} và \texttt{unittest}, gồm \textbf{19 unit test} (vượt ngưỡng tối thiểu 15) và \textbf{5 kịch bản kiểm thử tích hợp} (đạt yêu cầu tối thiểu 5):
+Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \texttt{pytest}, gồm \textbf{75 unit test} (vượt ngưỡng tối thiểu 15) và \textbf{12 kịch bản kiểm thử tích hợp} (vượt yêu cầu tối thiểu 5); bảng dưới liệt kê các nhóm chính (chưa gồm các test module Agent của Thành viên 1). Lệnh \texttt{pytest tests/} chạy tổng cộng 87 test, đạt 87/87:
 
 \begin{table}[H]
 \centering
@@ -19,7 +19,12 @@ Bộ kiểm thử tự động tại thư mục \texttt{tests/} được tổ ch
 \hline
 \texttt{tests/integration/test\_ogk\_integration.py} & 5 kịch bản: Enrollment \& thu hồi; Heartbeat + Policy sync ($<60$s); WebSocket lệnh khẩn ($<5$s); Offline cache + idempotency; Xóa dữ liệu toàn phần Server \& Agent & 5 & Đạt (5/5) \\
 \hline
-\textbf{Tổng cộng} & \textbf{Toàn bộ bộ kiểm thử tự động} & \textbf{24} & \textbf{Đạt 100\%} \\
+\texttt{tests/unit/test\_server\_security.py} & Argon2id \& độ dài mật khẩu, AES-GCM chống sửa, HMAC server tương thích Agent, rút gọn tên miền cấp 2 (NT2), seed 234 mục/6 nhóm, chính sách mặc định 6--11 chặn 30/30 \& 0 dương tính giả, khóa 15 phút sau 5 lần sai, CSRF \& hủy phiên, cờ cookie, IDOR, bảo vệ NT6, mã ghép dùng 1 lần/hết hạn, từ chối trường ngoài F3, xóa sau 90 ngày, rate limit, audit không ghi thay đổi giả, CSV injection, CSP & 23 & Đạt (23/23) \\
+\texttt{tests/unit/test\_server\_review\_fixes.py} & Hồi quy sau rà soát: CSRF ký tự ngoài ASCII, JSON hỏng, khóa tài khoản không lộ tên đăng nhập, phụ huynh chưa có trẻ, heartbeat NaN/số tràn, sự kiện \texttt{ts} hỏng không chặn cả lô, ngày thống kê theo bộ đếm Agent, duyệt chặn nhầm gỡ đúng tên miền con, lệnh xóa không bị dọn trước khi giao, giá trị chính sách sai trả 422, dữ liệu không giải mã được & 13 & Đạt (13/13) \\
+\hline
+\texttt{tests/integration/test\_server\_agent\_e2e.py} & 7 kịch bản Agent thật (\texttt{SyncClient}) $\leftrightarrow$ Server thật: ghép đôi/HMAC/thu hồi; đổi policy $<60$s; WebSocket $<5$s \& giao bù qua heartbeat; idempotency; xóa toàn phần; duyệt ``Xin thêm giờ''; Dashboard HTML + CSRF & 7 & Đạt (7/7) \\
+\hline
+\textbf{Tổng cộng} & \textbf{Các nhóm kiểm thử trên} & \textbf{67} & \textbf{Đạt 100\%} \\
 \hline
 \end{tabularx}
 \end{table}
@@ -48,6 +53,6 @@ Thành viên 3 & Tray UI, Dashboard responsive, Bộ kiểm thử /tests, README
 \end{table}
 
 \section{Kết luận \& Hướng phát triển}
-Hệ thống OGK đã hiện thực đúng triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Bộ kiểm thử tự động 24 trường hợp (19 unit test + 5 kịch bản tích hợp) đều đạt 100\%.
+Hệ thống OGK đã hiện thực đúng triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ 87 test tự động (\texttt{pytest tests/}) đều đạt 100\%, trong đó 7 kịch bản tích hợp chạy Agent thật với Server thật.
 
 \todo{Bổ sung tổng kết cuối cùng về hạn chế ghi nhận từ thực nghiệm M3/M4 và hướng phát triển sau khi nhóm hoàn tất tích hợp toàn hệ thống.}

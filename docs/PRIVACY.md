@@ -1,28 +1,55 @@
 # Chính sách Quyền riêng tư & Dữ liệu (PRIVACY.md)
 
-> Tuân thủ nguyên tắc **NT2 (Tối thiểu dữ liệu)**, **NT5 (Minh bạch hai chiều)** và **F3**.
-> *Lưu ý: Mọi trường dữ liệu không giải thích được mục đích bắt buộc phải loại khỏi lược đồ.*
+> Tuân thủ nguyên tắc **NT2 (Tối thiểu dữ liệu)**, **NT5 (Minh bạch hai chiều)**, **F3** và Nghị định 13/2023/NĐ-CP.
+> *Quy tắc: trường dữ liệu nào không giải thích được mục đích thì đã bị loại khỏi lược đồ.*
+> Mã nguồn tham chiếu: `server/app/models.py` (bảng), `server/app/services.py` (`minimize_subject`, `purge_expired`, `wipe_child_activity`).
 
 ## Phần A — Bảng kiểm soát dữ liệu (Dành cho Phụ huynh & Kiểm toán kỹ thuật)
 
-| Trường / Loại dữ liệu | Mục đích thu thập | Thời hạn lưu trữ | Ai được xem? | Ghi chú bảo mật |
+### A.1. Sự kiện sử dụng (`events`) — đúng 7 trường của lược đồ F3
+
+| Trường | Mục đích | Thời hạn lưu | Ai được xem? | Ghi chú bảo mật / tối thiểu hóa |
 | :--- | :--- | :--- | :--- | :--- |
-| `ts` (Dấu thời gian) | Xác định thời điểm sự kiện để thống kê theo ngày/tuần | 90 ngày (tự động xóa) | Phụ huynh, Trẻ (`child-view`) | Đồng bộ chuẩn UTC + monotonic clock |
-| `device_id` | Định danh thiết bị đã ghép đôi hợp lệ | Đến khi gỡ thiết bị / xóa dữ liệu | Phụ huynh, Admin hệ thống | Kèm device fingerprint được băm |
-| `child_id` | Gắn sự kiện với hồ sơ trẻ tương ứng | Đến khi xóa hồ sơ / dữ liệu | Phụ huynh, Trẻ (`child-view`) | Kiểm tra quyền sở hữu chống IDOR |
-| `type` (Loại sự kiện) | Phân biệt `app_start`, `blocked_domain`, `unlock_request`, v.v. | 90 ngày | Phụ huynh, Trẻ (`child-view`) | Thuộc tập enum cố định |
-| `subject` (Tên app / Tên miền cấp 2) | Thống kê sử dụng và báo cáo chặn (chỉ tên miền cấp 2, không lưu URL đầy đủ) | 90 ngày | Phụ huynh, Trẻ (`child-view`) | Không lưu đường dẫn URL, tiêu đề cửa sổ |
-| `duration_sec` | Tính hạn mức thời gian sử dụng hằng ngày | 90 ngày | Phụ huynh, Trẻ (`child-view`) | Không tính khi máy khóa / idle > 5 phút |
-| `policy_id` | Giải thích luật nào đã áp dụng khi chặn (NT4) | 90 ngày | Phụ huynh, Trẻ (`child-view`) | Kèm chữ ký/HMAC chống sửa đổi |
+| `ts` | Thống kê theo ngày/tuần, xác định thời điểm chặn | 90 ngày (tự xóa) | Phụ huynh, Trẻ (`child-view`), Admin | Lưu UTC; Agent dùng đồng hồ đơn điệu + giờ server |
+| `device_id` | Biết sự kiện đến từ máy nào khi 1 trẻ có nhiều máy | 90 ngày | Phụ huynh, Admin | Lấy từ token, **không** tin giá trị client gửi |
+| `child_id` | Gắn sự kiện với đúng hồ sơ trẻ | 90 ngày | Phụ huynh, Trẻ, Admin | Lấy từ token; kiểm tra sở hữu chống IDOR |
+| `type` | Phân biệt `app_start`, `blocked_domain`, `unlock_request`… | 90 ngày | Phụ huynh, Trẻ, Admin | Enum cố định 9 giá trị, CSDL có CHECK constraint |
+| `subject` | Top 10 app / tên miền, giải thích lý do chặn | 90 ngày | Phụ huynh, Trẻ, Admin | **Chỉ** tên tệp `.exe` (bỏ đường dẫn chứa tên người dùng) hoặc **tên miền cấp hai** (server tự rút gọn kể cả khi agent lỡ gửi URL đầy đủ) |
+| `duration_sec` | Tính thời lượng từng ứng dụng | 90 ngày | Phụ huynh, Trẻ, Admin | Không tính khi máy khóa / idle > 5 phút |
+| `policy_id` | Cho biết luật nào đã áp dụng (NT4) | 90 ngày | Phụ huynh, Trẻ, Admin | Chính sách ký HMAC |
+| `idempotency_key` *(kỹ thuật)* | Chống đếm trùng khi đồng bộ lại sau ngoại tuyến | Như sự kiện | Không hiển thị | UUID ngẫu nhiên, không chứa thông tin cá nhân |
+
+Server **từ chối** (HTTP 422) mọi trường ngoài danh sách trên (ví dụ `url`, `window_title`, `keystrokes`).
+
+### A.2. Dữ liệu khác trên OGK-Server
+
+| Dữ liệu | Mục đích | Thời hạn lưu | Ai được xem? | Bảo vệ |
+| :--- | :--- | :--- | :--- | :--- |
+| Tên đăng nhập, băm mật khẩu phụ huynh | Đăng nhập dashboard | Đến khi xóa tài khoản | Không ai đọc được mật khẩu | Argon2id; khóa 15 phút sau 5 lần sai |
+| Tên hiển thị của trẻ (`display_name_enc`) | Phân biệt các con trên dashboard | Đến khi xóa hồ sơ | Phụ huynh, Trẻ | **AES-256-GCM**; không cần họ tên đầy đủ, ngày sinh, trường học |
+| Nhóm tuổi (`age_group`) | Chọn chính sách mặc định (6–11…) | Đến khi xóa hồ sơ | Phụ huynh, Trẻ | Chỉ nhóm tuổi, không lưu ngày sinh |
+| Thiết bị: tên máy, băm fingerprint, mốc ghép đôi, người & IP đồng ý | Xác thực máy; **bằng chứng sự đồng ý của cha mẹ** (NĐ 13/2023) | Đến khi gỡ thiết bị/xóa hồ sơ | Phụ huynh, Admin | Fingerprint chỉ lưu HMAC-SHA256 + pepper |
+| Trạng thái heartbeat (giờ đã dùng hôm nay, đang khóa, lệch đồng hồ) | Hiển thị thời gian còn lại, phát hiện chỉnh giờ (M6) | Ghi đè mỗi 60 s | Phụ huynh, Trẻ | — |
+| Tổng thời lượng theo ngày (`daily_usage`) | Biểu đồ ngày/tuần | 90 ngày | Phụ huynh, Trẻ | Số liệu tổng hợp, không phải dữ liệu thô |
+| Yêu cầu của trẻ: loại, số phút, tên miền, **lý do**, phản hồi | NT3 — trẻ có tiếng nói, phụ huynh trả lời | 90 ngày | Phụ huynh, Trẻ | Lý do & lời nhắn **AES-256-GCM**; giới hạn 300 ký tự |
+| Chính sách (quota, lịch, danh sách chặn) | Thực thi luật trên máy trẻ | Bản hiện hành | Phụ huynh, Trẻ (NT5) | Ký HMAC-SHA256, có phiên bản |
+| Nhật ký kiểm toán (ai, lúc nào, IP, cũ → mới) | Minh bạch & chống chối bỏ (F4, NT5) | **365 ngày** (dài hơn sự kiện vì ghi hành động của *phụ huynh*) | Phụ huynh; Trẻ (không thấy IP); Admin | Không ghi mật khẩu/token |
+| Phiên đăng nhập, token thiết bị, mã ghép đôi | Xác thực | Tự xóa khi hết hạn (12 giờ / 15 phút–30 ngày / 10 phút) | Không ai | Chỉ lưu SHA-256 / HMAC |
 
 ### Dữ liệu CAM KẾT KHÔNG THU THẬP
-- Nội dung tin nhắn, email, tài liệu cá nhân.
-- URL đầy đủ (query string, path chi tiết), tiêu đề cửa sổ trình duyệt/ứng dụng.
-- Nội dung gõ phím (keystroke) hoặc ảnh chụp màn hình (screenshot).
+- Nội dung tin nhắn, email, tài liệu cá nhân; nội dung gõ phím; ảnh chụp màn hình.
+- URL đầy đủ (đường dẫn, query string), tiêu đề cửa sổ trình duyệt/ứng dụng.
+- Vị trí địa lý, danh bạ, micro/camera.
+- Không gửi dữ liệu cho **bất kỳ bên thứ ba** nào (không quảng cáo, không phân tích bên ngoài).
 
 ### Quyền xóa dữ liệu
-- Tự động xóa dữ liệu sự kiện quá **90 ngày**.
-- Nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa đồng thời trên **OGK-Server** và bộ nhớ đệm cục bộ trên **OGK-Agent**.
+- **Tự động:** tác vụ nền chạy mỗi 6 giờ xóa sự kiện, tổng thời lượng, yêu cầu của trẻ quá **90 ngày**, audit log quá 365 ngày, và mọi phiên/token/mã ghép hết hạn.
+- **Theo yêu cầu:** nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa ngay sự kiện, tổng thời lượng, yêu cầu của trẻ trên **OGK-Server** và gửi lệnh `WIPE_LOCAL_DATA` để xóa bộ nhớ đệm trên **OGK-Agent** (qua WebSocket, hoặc ở heartbeat kế tiếp nếu máy đang tắt). Hồ sơ, thiết bị và chính sách (cấu hình của phụ huynh) được giữ lại; một dòng audit ghi nhận việc xóa (chỉ số lượng, không chứa dữ liệu của trẻ).
+
+### Cơ sở pháp lý (tóm tắt)
+- **Nghị định 13/2023/NĐ-CP:** dữ liệu của trẻ em là dữ liệu cá nhân cần sự đồng ý của cha mẹ/người giám hộ → bước ghép đôi bắt buộc phụ huynh đăng nhập, tạo mã và được ghi nhận (ai, lúc nào, IP). Điều 20 còn yêu cầu **sự đồng ý của chính trẻ từ đủ 7 tuổi** → Tray UI hiển thị màn hình "Ứng dụng này ghi nhận gì về em" khi khởi động lần đầu (NT1) để trẻ được biết và đồng ý. Áp dụng nguyên tắc giới hạn mục đích, tối thiểu hóa, giới hạn thời gian lưu trữ, quyền xóa.
+- **Luật Trẻ em 2016 (Điều 21, 33, 54):** quyền bí mật đời sống riêng tư của trẻ, quyền được bảo vệ trên môi trường mạng → trẻ luôn được biết mình đang được hỗ trợ (NT1) và xem cùng dữ liệu với phụ huynh (NT5).
+- **Luật An ninh mạng 2018 (Điều 29):** bảo vệ trẻ em trên không gian mạng → danh sách miễn chặn vĩnh viễn Tổng đài 111 & cổng giáo dục (NT6).
 
 ---
 
@@ -34,13 +61,17 @@ Chào em! Ứng dụng này được cài đặt với sự đồng ý của ba 
 
 1. **Ứng dụng ghi nhận những gì?**
    - Tên phần mềm em mở (ví dụ: phần mềm học tập, trò chơi) và em dùng trong bao lâu.
-   - Tên trang web chính em ghé thăm (ví dụ: `truonghoc.edu.vn`), **không** xem em đọc hay viết gì trên trang đó.
-   - Các lần em bấm nút **"Xin thêm giờ"** hoặc **"Em nghĩ trang này bị chặn nhầm"**.
+   - Tên trang web chính em ghé thăm (ví dụ: `olm.vn`), **không** xem em đọc hay viết gì trên trang đó.
+   - Các lần em bấm nút **"Xin thêm giờ"** hoặc **"Em nghĩ trang này bị chặn nhầm"** và lời em viết kèm (lời này được khóa lại bằng mật mã, chỉ ba mẹ đọc được).
 2. **Ứng dụng KHÔNG BAO GIỜ làm gì?**
    - Không đọc tin nhắn, bài tập hay mật khẩu của em.
    - Không chụp ảnh màn hình hay ghi lại phím em bấm.
+   - Không gửi thông tin của em cho người lạ hay công ty quảng cáo.
    - Không chạy lén lút: em luôn thấy biểu tượng của ứng dụng ở góc màn hình.
-3. **Quyền của em:**
+3. **Thông tin được giữ bao lâu?**
+   - Khoảng **3 tháng** (90 ngày). Sau đó máy tự xóa. Ba mẹ cũng có thể bấm nút để xóa hết bất cứ lúc nào.
+4. **Quyền của em:**
    - Em có thể mở màn hình **"Hôm nay em đã dùng gì"** để xem lại thời gian dùng máy giống hệt như ba mẹ xem.
    - Em có thể xem ba mẹ đã thay đổi quy định gì và khi nào.
+   - Nếu em thấy một trang học bị chặn nhầm, hãy bấm nút báo cho ba mẹ — ba mẹ sẽ trả lời em.
    - Các trang học tập của trường và tổng đài hỗ trợ khẩn cấp (**111**) luôn luôn mở để bảo vệ em.

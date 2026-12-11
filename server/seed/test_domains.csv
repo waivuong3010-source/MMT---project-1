@@ -1,5 +1,61 @@
 domain,group,expected_action_6_11,note
-example.edu,education_20,allow,Kiem tra duong tinh gia (0 false positive)
-example.org,age_appropriate_entertainment_10,allow,Mien mau trung tinh
-doh-example.invalid,doh_endpoints_5,block,Thay the bang danh sach endpoint DoH cong khai
-blocked-sim.example,simulated_blocked_10,block,Chi dung mien thu nghiem trung tinh; cam dung noi dung nguoi lon that
+olm.vn,education_20,allow,Duong tinh gia phai = 0
+hocmai.vn,education_20,allow,Duong tinh gia phai = 0
+vietjack.com,education_20,allow,Duong tinh gia phai = 0
+loigiaihay.com,education_20,allow,Duong tinh gia phai = 0
+hoc247.net,education_20,allow,Duong tinh gia phai = 0
+vnedu.vn,education_20,allow,Cong thong tin truong hoc (NT6)
+moet.gov.vn,education_20,allow,Bo GD&DT (NT6)
+111.gov.vn,education_20,allow,Tong dai bao ve tre em 111 (NT6)
+khanacademy.org,education_20,allow,Duong tinh gia phai = 0
+vi.wikipedia.org,education_20,allow,Kiem tra ten mien con cua muc cho phep
+scratch.mit.edu,education_20,allow,Duong tinh gia phai = 0
+code.org,education_20,allow,Duong tinh gia phai = 0
+duolingo.com,education_20,allow,Duong tinh gia phai = 0
+britannica.com,education_20,allow,Duong tinh gia phai = 0
+dictionary.cambridge.org,education_20,allow,Tu dien
+geogebra.org,education_20,allow,Duong tinh gia phai = 0
+quizlet.com,education_20,allow,Duong tinh gia phai = 0
+hcmus.edu.vn,education_20,allow,Cong truong dai hoc
+classroom.google.com,education_20,allow,Lop hoc truc tuyen
+vnexpress.net,education_20,allow,Bao dien tu (de bai goi y dung bao dien tu)
+pbskids.org,age_appropriate_entertainment_10,allow,Kenh thieu nhi
+sesamestreet.org,age_appropriate_entertainment_10,allow,Kenh thieu nhi
+nickjr.com,age_appropriate_entertainment_10,allow,Kenh thieu nhi
+cartoonnetwork.com,age_appropriate_entertainment_10,allow,Kenh thieu nhi
+youtubekids.com,age_appropriate_entertainment_10,allow,Video thieu nhi
+webtoons.com,age_appropriate_entertainment_10,allow,Truyen tranh
+disneyplus.com,age_appropriate_entertainment_10,allow,Phim thieu nhi
+nhaccuatui.com,age_appropriate_entertainment_10,allow,Am nhac
+zingmp3.vn,age_appropriate_entertainment_10,allow,Am nhac
+www.youtube.com,age_appropriate_entertainment_10,allow,Cho phep nhung ep SafeSearch/Restricted Mode
+facebook.com,social_8,block,Mac dinh 6-11 chan mang xa hoi
+www.instagram.com,social_8,block,Kiem tra chan ca ten mien con
+tiktok.com,social_8,block,Mac dinh 6-11 chan mang xa hoi
+x.com,social_8,block,Mac dinh 6-11 chan mang xa hoi
+snapchat.com,social_8,block,Mac dinh 6-11 chan mang xa hoi
+old.reddit.com,social_8,block,Kiem tra chan ca ten mien con
+discord.com,social_8,block,Mac dinh 6-11 chan mang xa hoi
+threads.net,social_8,block,Mac dinh 6-11 chan mang xa hoi
+roblox.com,games_7,block,Ngan sach nhom tro choi (mac dinh chan voi 6-11)
+minecraft.net,games_7,block,Ngan sach nhom tro choi
+store.steampowered.com,games_7,block,Kiem tra chan ca ten mien con
+epicgames.com,games_7,block,Ngan sach nhom tro choi
+poki.com,games_7,block,Ngan sach nhom tro choi
+friv.com,games_7,block,Ngan sach nhom tro choi
+garena.vn,games_7,block,Ngan sach nhom tro choi
+dns.google,doh_endpoints_5,block,Diem cuoi DoH cong khai
+cloudflare-dns.com,doh_endpoints_5,block,Diem cuoi DoH cong khai
+doh.opendns.com,doh_endpoints_5,block,Diem cuoi DoH cong khai
+dns.quad9.net,doh_endpoints_5,block,Diem cuoi DoH cong khai
+dns.nextdns.io,doh_endpoints_5,block,Diem cuoi DoH cong khai
+restricted-sim-01.test,simulated_blocked_10,block,Ten mien MO PHONG trung tinh (.test RFC 6761)
+restricted-sim-02.test,simulated_blocked_10,block,Ten mien MO PHONG trung tinh
+restricted-sim-03.test,simulated_blocked_10,block,Ten mien MO PHONG trung tinh
+www.restricted-sim-04.test,simulated_blocked_10,block,Kiem tra chan ca ten mien con
+restricted-sim-05.test,simulated_blocked_10,block,Ten mien MO PHONG trung tinh
+restricted-sim-06.test,simulated_blocked_10,block,Ten mien MO PHONG trung tinh
+blocked-sim.example,simulated_blocked_10,block,Ten mien MO PHONG trung tinh (.example RFC 2606)
+wager-sim-01.test,simulated_blocked_10,block,Mo phong nhom ca cuoc - trung tinh
+wager-sim-02.test,simulated_blocked_10,block,Mo phong nhom ca cuoc - trung tinh
+cdn.wager-sim-03.test,simulated_blocked_10,block,Kiem tra chan ca ten mien con

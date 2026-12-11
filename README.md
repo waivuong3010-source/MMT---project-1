@@ -17,10 +17,12 @@
 - **Agent:** Windows 10/11 (x64), Python 3.11+
 - **Server:** Python 3.11+ (FastAPI, Uvicorn, SQLAlchemy, SQLite)
 
-## 3. Tài khoản Demo (Cập nhật khi hoàn thiện seed)
-- **Phụ huynh (Parent):** `TODO` / `TODO`
-- **Góc nhìn trẻ (Child-view):** `TODO`
-- **Quản trị (Admin):** `TODO`
+## 3. Tài khoản Demo (tạo bởi `python -m seed.seed_data`, chỉ dùng trong lab)
+| Vai trò | Tên đăng nhập | Mật khẩu | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| Phụ huynh (`parent`) | `parent_demo` | `OgkParent@2026` | Có 2 hồ sơ trẻ: Bé Minh (6–11), Bé An (12–15) |
+| Góc nhìn trẻ (`child-view`) | `child_demo` | `OgkChild@2026!` | Chỉ xem dữ liệu & nhật ký luật của Bé Minh |
+| Quản trị (`admin`) | `admin_demo` | `OgkAdmin@2026` | Xem toàn bộ, chạy xóa dữ liệu quá hạn |
 
 ## 4. Hướng dẫn cài đặt nhanh trên máy sạch (Mục tiêu <= 15 phút)
 ### 4.1. Cài đặt và chạy OGK-Server
@@ -29,11 +31,20 @@ cd server
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# TODO: Sinh chứng chỉ TLS lab & cấu hình biến môi trường (.env)
-# TODO: Chạy migration & seed dữ liệu mẫu
-# python -m seed.seed_data
-# uvicorn app.main:app --host 0.0.0.0 --port 8443 --ssl-keyfile ... --ssl-certfile ...
+# 1) Khai báo khóa bí mật (không hardcode): sao chép .env.example thành .env, chạy lệnh dưới
+#    rồi DÁN 3 dòng in ra thay cho 3 dòng "thay-bang-..." (server từ chối chạy nếu còn giá trị mẫu).
+#    Ở chế độ dev, nếu để trống 3 dòng này, server tự sinh khóa và lưu vào server\data\dev_secrets.env.
+Copy-Item .env.example .env
+python -c "import secrets,base64;print('OGK_HMAC_SECRET='+secrets.token_hex(32));print('OGK_AES_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode());print('OGK_DEVICE_PEPPER='+secrets.token_hex(32))"
+# 2) Sinh chứng chỉ TLS lab (Root CA + server.crt cho localhost/127.0.0.1) vào agent\certs
+python ..\agent\scripts\gen_lab_certs.py
+# 3) Tạo CSDL SQLite (WAL) + 234 tên miền phân loại + tài khoản demo + dữ liệu mẫu
+python -m seed.seed_data
+# 4) Chạy server HTTPS (TLS 1.2+) tại https://localhost:8443
+python run_server.py
 ```
+Mở `https://localhost:8443/login` (trình duyệt cần tin cậy `agent\certs\ca.crt`, hoặc bỏ qua cảnh báo khi thử).
+Tài liệu API tương tác: `https://localhost:8443/docs`. Agent phải dùng **cùng** `OGK_HMAC_SECRET` với server.
 
 ### 4.2. Cài đặt và chạy OGK-Agent trên Windows
 Xem chi tiết tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
@@ -49,12 +60,15 @@ python src/tray_ui.py
 python src/tray_ui.py --demo
 ```
 
-### 4.3. Chạy kiểm thử tự động (19 Unit Tests + 5 Integration Scenarios)
+### 4.3. Chạy kiểm thử tự động (Unit Tests + Integration Scenarios)
 ```powershell
+# Cài đủ phụ thuộc của server + agent để chạy cả test server (nếu thiếu, test server tự skip)
+pip install -r server/requirements.txt dnslib psutil
 # Cách 1: Dùng pytest
 pytest tests/ -v
 
-# Cách 2: Dùng unittest tích hợp sẵn của Python (không cần cài thêm gói test)
+# Cách 2: unittest có sẵn của Python — CHỈ chạy được các test dạng unittest.TestCase (Dashboard/Tray);
+# test Server và Agent viết theo pytest (dùng tmp_path) nên phải chạy bằng Cách 1
 python -m unittest discover -s tests -t . -v
 ```
 

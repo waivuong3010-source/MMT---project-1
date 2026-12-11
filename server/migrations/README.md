@@ -1,3 +1,17 @@
 # Database Migrations
 
-Thư mục lưu trữ các bản migration (ví dụ Alembic) cho cơ sở dữ liệu SQLite của OGK-Server.
+OGK-Server dùng SQLite ở chế độ **WAL** (`PRAGMA journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`
+— cấu hình trong `app/database.py`).
+
+| Phiên bản | Tệp | Nội dung |
+| :--- | :--- | :--- |
+| 0001 | `0001_initial.sql` | 13 bảng: `users`, `children`, `devices`, `enroll_codes`, `device_tokens`, `policies`, `events` (7 trường F3 + `idempotency_key`), `daily_usage`, `child_requests`, `pending_commands`, `audit_logs`, `web_sessions`, `domain_categories` |
+
+## Cách áp dụng
+```powershell
+cd server
+python -m seed.seed_data          # gọi init_db() = create_all() từ app/models.py (cùng lược đồ với 0001) + nạp dữ liệu mẫu
+python -m seed.seed_data --reset  # xóa CSDL lab rồi tạo lại
+```
+`0001_initial.sql` được sinh tự động từ `app/models.py` để giảng viên/nhóm đọc lược đồ và đối chiếu
+`docs/PRIVACY.md`. Khi đổi lược đồ: thêm tệp `0002_<mo_ta>.sql` chứa câu lệnh `ALTER TABLE` tương ứng.

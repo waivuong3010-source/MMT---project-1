@@ -19,6 +19,28 @@
       </select>
     </form>
   </div>
+  {% if role == 'parent' %}
+  <details style="margin-top: 0.75rem; border-top: 1px solid var(--border); padding-top: 0.65rem;">
+    <summary style="cursor: pointer; font-weight: 600; color: var(--primary); font-size: 0.88rem;">
+      + Thêm hồ sơ trẻ mới
+    </summary>
+    <form method="post" action="/dashboard/children" style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:end; margin-top:0.65rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div style="flex:1; min-width:180px;">
+        <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:0.2rem;">Tên gọi của trẻ</label>
+        <input type="text" name="display_name" required maxlength="60" placeholder="Ví dụ: Bé Bông" />
+      </div>
+      <div style="min-width:150px;">
+        <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:0.2rem;">Nhóm tuổi</label>
+        <select name="age_group">
+          <option value="6-11">6–11 tuổi (Cấp 1)</option>
+          <option value="12-15">12–15 tuổi (Cấp 2)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Tạo hồ sơ</button>
+    </form>
+  </details>
+  {% endif %}
 </div>
 
 {% set pct_used = ((selected_child.used_minutes * 100 / selected_child.quota_minutes) | round(0)) if selected_child.quota_minutes > 0 else 0 %}

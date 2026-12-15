@@ -86,6 +86,7 @@ def start_ipc_server(
     on_child_request: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     on_transparency: Callable[[], dict[str, Any]] | None = None,
     on_uninstall: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    on_enroll: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     on_tray_hidden: Callable[[], None] | None = None,
 ) -> ThreadingHTTPServer:
     """Khởi chạy HTTP IPC cục bộ bảo vệ bằng X-OGK-Token."""
@@ -175,6 +176,13 @@ def start_ipc_server(
                     self._send_json(200 if res.get("ok") else 403, res)
                     return
                 self._send_json(503, {"ok": False, "error": "Chưa kết nối OGK-Server."})
+                return
+            if self.path == "/ipc/enroll":
+                if on_enroll is not None:
+                    res = on_enroll(data)
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+                self._send_json(503, {"ok": False, "error": "Chưa cấu hình SyncClient."})
                 return
             self._send_json(404, {"error": "not_found"})
 
@@ -272,6 +280,50 @@ class AgentCoordinator:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def _start_ws_thread_if_ready(self) -> None:
+        if (
+            self.sync_client is not None
+            and self.store.get_state("access_token")
+            and (self._ws_thread is None or not self._ws_thread.is_alive())
+        ):
+            self._ws_thread = threading.Thread(
+                target=lambda: asyncio.run(
+                    self.sync_client.listen_commands_ws(self.handle_remote_command, self.stop_event)
+                ),
+                daemon=True,
+            )
+            self._ws_thread.start()
+
+    def _handle_ipc_enroll(self, data: dict[str, Any]) -> dict[str, Any]:
+        code = str(data.get("code", "")).strip().upper()
+        if len(code) < 8:
+            return {"ok": False, "error": "Mã ghép đôi phải gồm 8 ký tự."}
+        server_url = str(data.get("server_url", "")).strip()
+        if server_url and (self.sync_client is None or server_url.rstrip("/") != self.sync_client._base_url):
+            ca_path = Path(__file__).resolve().parents[1] / "certs" / "ca.crt"
+            use_local_ca = server_url.startswith(("https://localhost", "https://127.0.0.1"))
+            self.sync_client = SyncClient(
+                server_url,
+                self.store,
+                self.enforcer,
+                ca_cert_path=ca_path if (use_local_ca and ca_path.exists()) else None,
+            )
+        if self.sync_client is None:
+            return {"ok": False, "error": "Chưa cấu hình OGK_SERVER_URL."}
+        try:
+            fp = f"win-{platform.node()}-{platform.machine()}-{platform.version()}"[:128]
+            res = self.sync_client.enroll(code, fp)
+            self.sync_client.fetch_policy()
+            self._sync_dns_categories_from_policy()
+            self._start_ws_thread_if_ready()
+            return {
+                "ok": True,
+                "device_id": res.get("device_id", ""),
+                "child_id": res.get("child_id", ""),
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def handle_remote_command(self, cmd: dict[str, Any]) -> None:
         """Xử lý lệnh khẩn nhận qua WebSocket hoặc Heartbeat."""
         action = str(cmd.get("action", "")).upper()
@@ -310,18 +362,12 @@ class AgentCoordinator:
             port=self._ipc_port,
             on_child_request=self._forward_child_request,
             on_uninstall=self._forward_uninstall,
+            on_enroll=self._handle_ipc_enroll,
             on_tray_hidden=lambda: self.stop_event.set(),
         )
         if self.dns_server is not None:
             self.dns_server.start()
-        if self.sync_client is not None and self.store.get_state("access_token"):
-            self._ws_thread = threading.Thread(
-                target=lambda: asyncio.run(
-                    self.sync_client.listen_commands_ws(self.handle_remote_command, self.stop_event)
-                ),
-                daemon=True,
-            )
-            self._ws_thread.start()
+        self._start_ws_thread_if_ready()
 
     def stop(self) -> None:
         self.stop_event.set()

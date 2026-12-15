@@ -33,9 +33,11 @@ from app.security import (
     require_csrf,
 )
 from app.services import (
+    audit,
     build_report,
     get_or_create_policy,
     publish_policy,
+    purge_expired,
     serialize_audit,
     child_display_name,
     serialize_device,
@@ -378,6 +380,17 @@ async def web_wipe(child_id: str, request: Request, auth: AuthContext = Depends(
     return _redirect(f"/dashboard/reports?child_id={child.id}",
                      f"Đã xóa {res['deleted']['events']} sự kiện trên server và gửi lệnh WIPE_LOCAL_DATA "
                      f"tới {res['agents_notified']} thiết bị.")
+
+
+@router.post("/dashboard/admin/purge")
+async def web_admin_purge(request: Request, auth: AuthContext = Depends(require_csrf),
+                          db: Session = Depends(get_db)):
+    if auth.role != "admin":
+        return _redirect("/dashboard/reports", "Chỉ tài khoản Quản trị (admin) được chạy tác vụ này.", "danger")
+    counts = purge_expired(db)
+    audit(db, request=request, actor=auth.user, action="retention_purge_manual", new_value=counts)
+    db.commit()
+    return _redirect("/dashboard/reports", f"Đã dọn dữ liệu quá hạn 90 ngày: {counts}.", "success")
 
 
 @router.get("/healthz")

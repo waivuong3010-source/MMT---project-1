@@ -135,6 +135,25 @@ class TestTrayUI(unittest.TestCase):
         self.assertIn("parent_response", kinds)
         self.assertEqual(len(notified), 3)
 
+    def test_08_status_from_service_seconds_payload(self) -> None:
+        raw_from_service = {
+            "used_seconds": 1800,
+            "quota_seconds": 5400,
+            "remaining_seconds": 3600,
+            "should_lock": False,
+            "grace_remaining_seconds": 0,
+            "notifications": [
+                {"kind": "blocked_domain", "title": "Đã chặn roblox.com", "message": "Thuộc nhóm Trò chơi"}
+            ],
+        }
+        st = AgentStatus.from_dict(raw_from_service)
+        self.assertEqual(st.used_minutes, 30)
+        self.assertEqual(st.quota_minutes, 90)
+        self.assertEqual(st.remaining_minutes, 60)
+        self.assertFalse(st.is_locked)
+        self.assertEqual(len(st.pending_block_events), 1)
+        self.assertEqual(st.pending_block_events[0]["subject"], "roblox.com")
+
 
 if __name__ == "__main__":
     unittest.main()

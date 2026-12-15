@@ -71,6 +71,31 @@ class SyncClient:
         token = self._store.get_state("access_token")
         return {"Authorization": f"Bearer {token}"} if token else {}
 
+    def refresh_access_token(self) -> bool:
+        """Làm mới access_token (hạn 15 phút) bằng refresh_token qua POST /enroll/refresh."""
+        refresh_tok = self._store.get_state("refresh_token")
+        if not refresh_tok:
+            return False
+        resp = self._client.post("/enroll/refresh", json={"refresh_token": refresh_tok})
+        self._verify_response_pin(resp)
+        if resp.status_code != 200:
+            return False
+        data = resp.json()
+        if "access_token" in data:
+            self._store.set_state("access_token", str(data["access_token"]))
+        if "refresh_token" in data:
+            self._store.set_state("refresh_token", str(data["refresh_token"]))
+        return True
+
+    def _authed_request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """Gửi request kèm Bearer token; tự động refresh 1 lần nếu nhận 401."""
+        resp = self._client.request(method, path, headers=self._auth_headers(), **kwargs)
+        self._verify_response_pin(resp)
+        if resp.status_code == 401 and self.refresh_access_token():
+            resp = self._client.request(method, path, headers=self._auth_headers(), **kwargs)
+            self._verify_response_pin(resp)
+        return resp
+
     def _verify_response_pin(self, resp: httpx.Response) -> None:
         """Nếu có cấu hình pin SHA-256 và socket thực, kiểm tra chứng chỉ peer."""
         if not self._pinned_sha256:
@@ -105,8 +130,7 @@ class SyncClient:
 
     def fetch_policy(self) -> bool:
         """Tải Policy mới nhất từ Server và xác minh HMAC trước khi lưu."""
-        resp = self._client.get("/policy", headers=self._auth_headers())
-        self._verify_response_pin(resp)
+        resp = self._authed_request("GET", "/policy")
         resp.raise_for_status()
         policy = resp.json()
         return self._enforcer.apply_policy(policy)
@@ -124,8 +148,7 @@ class SyncClient:
             "is_locked": is_locked,
             "agent_utc_ts": datetime.now(timezone.utc).timestamp(),
         }
-        resp = self._client.post("/heartbeat", json=payload, headers=self._auth_headers())
-        self._verify_response_pin(resp)
+        resp = self._authed_request("POST", "/heartbeat", json=payload)
         resp.raise_for_status()
         data = resp.json()
 
@@ -141,15 +164,45 @@ class SyncClient:
         pending = self._store.get_pending_events(limit=batch_size)
         if not pending:
             return 0
-        resp = self._client.post(
-            "/events",
-            json={"events": pending},
-            headers=self._auth_headers(),
-        )
-        self._verify_response_pin(resp)
+        resp = self._authed_request("POST", "/events", json={"events": pending})
         resp.raise_for_status()
         keys = [ev["idempotency_key"] for ev in pending]
         return self._store.mark_events_sent(keys)
+
+    def submit_child_request(
+        self,
+        kind: str,
+        requested_minutes: int | None = None,
+        subject: str | None = None,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Gửi yêu cầu 'Xin thêm giờ' / 'Chặn nhầm' (NT3) lên Server."""
+        payload: dict[str, Any] = {"kind": kind, "reason": reason}
+        if requested_minutes is not None:
+            payload["requested_minutes"] = int(requested_minutes)
+        if subject is not None:
+            payload["subject"] = subject
+        resp = self._authed_request("POST", "/device/requests", json=payload)
+        resp.raise_for_status()
+        return {"ok": True, "request": resp.json()}
+
+    def list_child_requests(self) -> list[dict[str, Any]]:
+        """Lấy danh sách phản hồi phụ huynh cho các yêu cầu của trẻ."""
+        resp = self._authed_request("GET", "/device/requests")
+        resp.raise_for_status()
+        return list(resp.json().get("requests", []))
+
+    def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> dict[str, Any]:
+        """Xác thực mật khẩu phụ huynh và ghi sự kiện gỡ cài đặt hợp pháp (F4)."""
+        resp = self._authed_request(
+            "POST",
+            "/device/uninstall",
+            json={"parent_password": parent_password, "reason": reason},
+        )
+        if resp.status_code == 403:
+            return {"ok": False, "error": "Mật khẩu phụ huynh không đúng."}
+        resp.raise_for_status()
+        return resp.json()
 
     def is_offline_grace_expired(self) -> tuple[bool, str]:
         """Kiểm tra đã quá hạn offline_grace_days chưa và trả về chế độ fallback."""

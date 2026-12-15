@@ -307,7 +307,7 @@ body {
 .badge-offline { background: #f1f5f9; color: #475569; }
 .badge-pending { background: var(--warning-soft); color: #92400e; }
 .badge-approved { background: var(--success-soft); color: #166534; }
-.badge-rejected { background: var(--danger-soft); color: #991b1b; }
+.badge-rejected, .badge-denied { background: var(--danger-soft); color: #991b1b; }
 
 .dot {
   width: 7px;

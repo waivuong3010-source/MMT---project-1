@@ -53,11 +53,15 @@ cd agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# 1) Cài đặt Windows Service (LocalSystem), cấu hình ACL ProgramData, enroll thiết bị (TV1)
-# 2) Khởi chạy Tray UI trong phiên người dùng (User Session, không cần Admin):
-python src/tray_ui.py
+# 1) Thiết lập OGK_HMAC_SECRET (khớp với OGK-Server) và ghép đôi bằng mã 8 ký tự tạo từ Dashboard:
+$env:OGK_HMAC_SECRET = "<khớp-với-server>"
+python -m src.service --enroll <MA_8_KY_TU>
+# 2) Chạy Agent ở chế độ console (hoặc cài Windows Service bằng `python -m src.service install`):
+python -m src.service --console
+# 3) Khởi chạy Tray UI trong phiên người dùng (User Session, không cần Admin):
+python src\tray_ui.py
 # (Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa có Service):
-python src/tray_ui.py --demo
+python src\tray_ui.py --demo
 ```
 
 ### 4.3. Chạy kiểm thử tự động (Unit Tests + Integration Scenarios)

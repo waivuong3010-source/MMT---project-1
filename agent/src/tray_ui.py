@@ -71,9 +71,32 @@ class AgentStatus:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AgentStatus":
-        used = int(data.get("used_minutes", 0))
-        quota = int(data.get("quota_minutes", 90))
-        remaining = int(data.get("remaining_minutes", max(0, quota - used)))
+        if "used_seconds" in data and "used_minutes" not in data:
+            used = int(data.get("used_seconds", 0)) // 60
+            quota = int(data.get("quota_seconds", 5400)) // 60
+            remaining = int(data.get("remaining_seconds", max(0, quota * 60 - used * 60))) // 60
+        else:
+            used = int(data.get("used_minutes", 0))
+            quota = int(data.get("quota_minutes", 90))
+            remaining = int(data.get("remaining_minutes", max(0, quota - used)))
+
+        grace_sec = int(data.get("grace_seconds_left", data.get("grace_remaining_seconds", 0)))
+        in_grace = bool(data.get("in_grace_period", grace_sec > 0))
+        is_locked = bool(data.get("is_locked", data.get("should_lock", False)))
+
+        pending_blocks = list(data.get("pending_block_events", []))
+        for notif in data.get("notifications", []):
+            kind = str(notif.get("kind", ""))
+            if kind in ("blocked_app", "blocked_domain"):
+                pending_blocks.append(
+                    {
+                        "type": kind,
+                        "subject": str(notif.get("title", "Không rõ")).replace("Đã chặn ", ""),
+                        "reason": str(notif.get("message", "Bị chặn theo chính sách gia đình")),
+                        "policy_id": str(data.get("policy_id", "pol_v1")),
+                    }
+                )
+
         return cls(
             child_name=str(data.get("child_name", "Em")),
             device_id=str(data.get("device_id", "dev_01")),
@@ -81,11 +104,11 @@ class AgentStatus:
             used_minutes=used,
             quota_minutes=quota,
             remaining_minutes=remaining,
-            in_grace_period=bool(data.get("in_grace_period", False)),
-            grace_seconds_left=int(data.get("grace_seconds_left", 0)),
-            is_locked=bool(data.get("is_locked", False)),
+            in_grace_period=in_grace,
+            grace_seconds_left=grace_sec,
+            is_locked=is_locked,
             online=bool(data.get("online", True)),
-            pending_block_events=list(data.get("pending_block_events", [])),
+            pending_block_events=pending_blocks,
             parent_responses=list(data.get("parent_responses", [])),
         )
 
@@ -215,11 +238,11 @@ class BaseIPCClient(abc.ABC):
 
 
 class LocalHttpIPCClient(BaseIPCClient):
-    """Kênh IPC cục bộ qua http://127.0.0.1:<port> kèm X-OGK-Local-Token (TECH_CONTRACT §4)."""
+    """Kênh IPC cục bộ qua http://127.0.0.1:52111 kèm X-OGK-Token (khớp agent/src/service.py)."""
 
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:47821",
+        base_url: str = "http://127.0.0.1:52111",
         local_token: str = "",
         timeout_sec: float = 3.0,
     ) -> None:
@@ -233,7 +256,7 @@ class LocalHttpIPCClient(BaseIPCClient):
         url = f"{self.base_url}{path}"
         headers = {"Accept": "application/json"}
         if self.local_token:
-            headers["X-OGK-Local-Token"] = self.local_token
+            headers["X-OGK-Token"] = self.local_token
 
         data: Optional[bytes] = None
         if payload is not None:
@@ -774,12 +797,35 @@ class OGKTrayApp:
             self.send_heartbeat_once()
 
 
+def _load_default_ipc_token() -> str:
+    env_tok = os.environ.get("OGK_IPC_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    candidates = [
+        os.environ.get("OGK_IPC_TOKEN_FILE", ""),
+        r"C:\ProgramData\OGK-Agent-IPC\ipc_token.txt",
+        r"C:\ProgramData\OGK-Agent\ipc_token.txt",
+    ]
+    for token_file in candidates:
+        if not token_file:
+            continue
+        try:
+            if os.path.exists(token_file):
+                with open(token_file, "r", encoding="utf-8") as fh:
+                    tok = fh.read().strip()
+                    if tok:
+                        return tok
+        except OSError:
+            continue
+    return ""
+
+
 def build_ipc_client_from_env(demo: bool = False) -> BaseIPCClient:
     if demo or os.environ.get("OGK_TRAY_DEMO", "0") == "1":
         return MockIPCClient()
     return LocalHttpIPCClient(
-        base_url=os.environ.get("OGK_IPC_URL", "http://127.0.0.1:47821"),
-        local_token=os.environ.get("OGK_IPC_TOKEN", ""),
+        base_url=os.environ.get("OGK_IPC_URL", "http://127.0.0.1:52111"),
+        local_token=_load_default_ipc_token(),
     )
 
 

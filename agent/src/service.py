@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections import deque
+import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import platform
 import secrets
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from src.app_controller import AppController
 from src.dns_proxy import DNSProxyEngine, LocalDNSProxyServer
@@ -81,6 +83,10 @@ def start_ipc_server(
     ipc_state: AgentIPCState,
     host: str = "127.0.0.1",
     port: int = DEFAULT_IPC_PORT,
+    on_child_request: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    on_transparency: Callable[[], dict[str, Any]] | None = None,
+    on_uninstall: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    on_tray_hidden: Callable[[], None] | None = None,
 ) -> ThreadingHTTPServer:
     """Khởi chạy HTTP IPC cục bộ bảo vệ bằng X-OGK-Token."""
 
@@ -89,7 +95,7 @@ def start_ipc_server(
             return  # Tắt log console mặc định
 
         def _authorized(self) -> bool:
-            token = self.headers.get("X-OGK-Token", "")
+            token = self.headers.get("X-OGK-Token") or self.headers.get("X-OGK-Local-Token") or ""
             return secrets.compare_digest(token, ipc_state.ipc_token)
 
         def _send_json(self, code: int, payload: dict[str, Any]) -> None:
@@ -110,6 +116,26 @@ def start_ipc_server(
                 status["notifications"] = ipc_state.pop_notifications()
                 self._send_json(200, status)
                 return
+            if self.path == "/ipc/transparency":
+                if on_transparency is not None:
+                    self._send_json(200, on_transparency())
+                else:
+                    with ipc_state._lock:
+                        st = dict(ipc_state.screen_status)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "used_minutes": int(st.get("used_seconds", 0)) // 60,
+                            "quota_minutes": int(st.get("quota_seconds", 5400)) // 60,
+                            "remaining_minutes": int(st.get("remaining_seconds", 5400)) // 60,
+                            "top_apps": [],
+                            "top_domains": [],
+                            "blocked_count": 0,
+                            "audit_logs": [],
+                        },
+                    )
+                return
             self._send_json(404, {"error": "not_found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -121,13 +147,34 @@ def start_ipc_server(
             data = json.loads(raw.decode("utf-8"))
 
             if self.path == "/ipc/tray-heartbeat":
+                if data.get("icon_visible") is False:
+                    if on_tray_hidden is not None:
+                        on_tray_hidden()
+                    self._send_json(200, {"ok": True, "service_action": "STOP_SERVICE_ANTI_ABUSE"})
+                    return
                 ipc_state.record_tray_heartbeat()
-                self._send_json(200, {"ok": True})
+                self._send_json(200, {"ok": True, "service_action": "CONTINUE"})
                 return
-            if self.path == "/ipc/request":
+            if self.path in ("/ipc/request", "/ipc/requests/extra-time", "/ipc/requests/false-positive"):
+                payload = dict(data)
+                if self.path == "/ipc/requests/extra-time":
+                    payload["kind"] = "extra_time"
+                elif self.path == "/ipc/requests/false-positive":
+                    payload["kind"] = "false_positive"
                 with ipc_state._lock:
-                    ipc_state.child_requests.append(data)
-                self._send_json(202, {"queued": True})
+                    ipc_state.child_requests.append(payload)
+                if on_child_request is not None:
+                    res = on_child_request(payload)
+                    self._send_json(200 if res.get("ok") else 502, res)
+                    return
+                self._send_json(202, {"ok": True, "queued": True})
+                return
+            if self.path == "/ipc/uninstall":
+                if on_uninstall is not None:
+                    res = on_uninstall(data)
+                    self._send_json(200 if res.get("ok") else 403, res)
+                    return
+                self._send_json(503, {"ok": False, "error": "Chưa kết nối OGK-Server."})
                 return
             self._send_json(404, {"error": "not_found"})
 
@@ -156,11 +203,21 @@ class AgentCoordinator:
         self.tray_timeout_sec = tray_timeout_sec
         self.stop_event = threading.Event()
 
-        ipc_token = store.get_state("ipc_token") or secrets.token_hex(24)
+        ipc_token = os.environ.get("OGK_IPC_TOKEN") or store.get_state("ipc_token") or secrets.token_hex(24)
         store.set_state("ipc_token", ipc_token)
+        # Ghi ipc_token vào thư mục chỉ-đọc cho Users (tránh mở quyền trên C:\ProgramData\OGK-Agent)
+        ipc_token_file = Path(
+            os.environ.get("OGK_IPC_TOKEN_FILE", r"C:\ProgramData\OGK-Agent-IPC\ipc_token.txt")
+        )
+        try:
+            ipc_token_file.parent.mkdir(parents=True, exist_ok=True)
+            ipc_token_file.write_text(ipc_token, encoding="utf-8")
+        except OSError:
+            pass
         self.ipc_state = AgentIPCState(ipc_token)
         self._ipc_server: ThreadingHTTPServer | None = None
         self._ipc_port = ipc_port
+        self._ws_thread: threading.Thread | None = None
 
         self.tracker = ScreenTimeTracker(store, enforcer)
         self.app_controller = AppController(
@@ -177,11 +234,43 @@ class AgentCoordinator:
                 "blocked_domain", f"Đã chặn {domain}", reason
             ),
         )
+        self._sync_dns_categories_from_policy()
         self.dns_server = (
             LocalDNSProxyServer(self.dns_engine, host="127.0.0.1", port=dns_port)
             if enable_dns
             else None
         )
+
+    def _sync_dns_categories_from_policy(self) -> None:
+        """Đồng bộ danh sách category_blocked_domains từ Policy hiện hành sang DNS Proxy."""
+        pol = self.enforcer.current_policy
+        if pol and isinstance(pol.get("category_blocked_domains"), list):
+            self.dns_engine.set_category_domains(set(pol["category_blocked_domains"]))
+
+    def _forward_child_request(self, data: dict[str, Any]) -> dict[str, Any]:
+        if self.sync_client is None:
+            return {"ok": True, "queued": True}
+        try:
+            kind = str(data.get("kind", "extra_time"))
+            return self.sync_client.submit_child_request(
+                kind=kind,
+                requested_minutes=data.get("requested_minutes"),
+                subject=data.get("subject"),
+                reason=str(data.get("reason", "")),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def _forward_uninstall(self, data: dict[str, Any]) -> dict[str, Any]:
+        if self.sync_client is None:
+            return {"ok": False, "error": "Chưa kết nối OGK-Server."}
+        try:
+            return self.sync_client.request_lawful_uninstall(
+                parent_password=str(data.get("parent_password", "")),
+                reason=str(data.get("reason", "")),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def handle_remote_command(self, cmd: dict[str, Any]) -> None:
         """Xử lý lệnh khẩn nhận qua WebSocket hoặc Heartbeat."""
@@ -216,9 +305,23 @@ class AgentCoordinator:
         return True
 
     def start(self) -> None:
-        self._ipc_server = start_ipc_server(self.ipc_state, port=self._ipc_port)
+        self._ipc_server = start_ipc_server(
+            self.ipc_state,
+            port=self._ipc_port,
+            on_child_request=self._forward_child_request,
+            on_uninstall=self._forward_uninstall,
+            on_tray_hidden=lambda: self.stop_event.set(),
+        )
         if self.dns_server is not None:
             self.dns_server.start()
+        if self.sync_client is not None and self.store.get_state("access_token"):
+            self._ws_thread = threading.Thread(
+                target=lambda: asyncio.run(
+                    self.sync_client.listen_commands_ws(self.handle_remote_command, self.stop_event)
+                ),
+                daemon=True,
+            )
+            self._ws_thread.start()
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -243,6 +346,7 @@ class AgentCoordinator:
                             int(self.ipc_state.screen_status["used_seconds"]),
                             bool(self.ipc_state.screen_status["should_lock"]),
                         )
+                        self._sync_dns_categories_from_policy()
                         if "server_utc_ts" in hb:
                             self.tracker.sync_server_time(float(hb["server_utc_ts"]))
                         for cmd in hb.get("pending_commands", []):
@@ -309,7 +413,20 @@ if sys.platform == "win32":
 
 
 if __name__ == "__main__":
-    if "--console" in sys.argv:
+    if "--enroll" in sys.argv:
+        idx = sys.argv.index("--enroll")
+        if idx + 1 >= len(sys.argv):
+            print("Cách dùng: python -m src.service --enroll <MA_GHEP_DOI_8_KY_TU>")
+            sys.exit(2)
+        code = sys.argv[idx + 1].strip().upper()
+        coord = _build_default_coordinator()
+        assert coord.sync_client is not None
+        fp = f"win-{platform.node()}-{platform.machine()}-{platform.version()}"[:128]
+        res = coord.sync_client.enroll(code, fp)
+        coord.sync_client.fetch_policy()
+        coord._sync_dns_categories_from_policy()
+        print(f"Ghép đôi thành công! device_id={res['device_id']} child_id={res.get('child_id')}")
+    elif "--console" in sys.argv:
         coord = _build_default_coordinator()
         print("Đang chạy OGK-Agent ở chế độ console (Ctrl+C để dừng)...")
         try:

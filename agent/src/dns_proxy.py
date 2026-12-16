@@ -214,16 +214,24 @@ class LocalDNSProxyServer:
 
     @property
     def bound_port(self) -> int:
-        if self._sock is None:
+        if self._sock is None or not self._running:
             return self._port
-        return int(self._sock.getsockname()[1])
+        try:
+            return int(self._sock.getsockname()[1])
+        except OSError:
+            return self._port
 
     def start(self) -> None:
         if self._running:
             return
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind((self._host, self._port))
-        self._sock.settimeout(0.5)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind((self._host, self._port))
+            sock.settimeout(0.5)
+        except OSError:
+            sock.close()
+            raise
+        self._sock = sock
         self._running = True
         self._thread = threading.Thread(target=self._serve_loop, daemon=True)
         self._thread.start()

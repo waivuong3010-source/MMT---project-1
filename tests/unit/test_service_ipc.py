@@ -232,6 +232,34 @@ def test_ipc_default_port_alignment_and_token_file(tmp_path: Path) -> None:
         store.close()
 
 
+def test_coordinator_gracefully_skips_dns_when_port_unavailable(tmp_path: Path) -> None:
+    import socket
+
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    blocker.bind(("127.0.0.1", 0))
+    busy_port = int(blocker.getsockname()[1])
+
+    store = LocalStore(tmp_path / "dns_busy.db")
+    enforcer = PolicyEnforcer(store, SECRET)
+    coord = AgentCoordinator(
+        store=store,
+        enforcer=enforcer,
+        ipc_port=0,
+        dns_port=busy_port,
+        enable_dns=True,
+        enable_ws=False,
+        strict_dns=False,
+    )
+    try:
+        coord.start()
+        assert coord.dns_server is None
+        assert coord._ipc_server is not None
+    finally:
+        coord.stop()
+        blocker.close()
+        store.close()
+
+
 def test_offline_fail_closed_and_remote_commands(tmp_path: Path) -> None:
     store = LocalStore(tmp_path / "cmd.db")
     enforcer = PolicyEnforcer(store, SECRET)

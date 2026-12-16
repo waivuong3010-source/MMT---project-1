@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -811,9 +812,26 @@ class OGKTrayApp:
             self.send_startup_transparency_notice()
             threading.Thread(target=self._background_loop, daemon=True).start()
 
+        prev_sigint: Any = None
+        is_main_thread = threading.current_thread() is threading.main_thread()
+        if is_main_thread:
+            prev_sigint = signal.getsignal(signal.SIGINT)
+
+            def _handle_sigint(_signum: int, _frame: Any) -> None:
+                self._stop_event.set()
+                if self._icon is not None:
+                    try:
+                        self._icon.stop()
+                    except Exception:
+                        pass
+
+            signal.signal(signal.SIGINT, _handle_sigint)
+
         try:
             self._icon.run(setup=setup)
         finally:
+            if is_main_thread and prev_sigint is not None:
+                signal.signal(signal.SIGINT, prev_sigint)
             self._stop_event.set()
             self.icon_visible = False
             self.send_heartbeat_once()

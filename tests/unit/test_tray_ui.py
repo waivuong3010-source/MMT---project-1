@@ -154,6 +154,29 @@ class TestTrayUI(unittest.TestCase):
         self.assertEqual(len(st.pending_block_events), 1)
         self.assertEqual(st.pending_block_events[0]["subject"], "roblox.com")
 
+    def test_09_no_duplicate_block_events_when_both_fields_present(self) -> None:
+        raw_from_service = {
+            "used_minutes": 10,
+            "quota_minutes": 90,
+            "remaining_minutes": 80,
+            "policy_id": "pol_v2",
+            "pending_block_events": [
+                {
+                    "type": "blocked_domain",
+                    "subject": "roblox.com",
+                    "reason": "Thuộc nhóm Trò chơi",
+                    "policy_id": "pol_v2",
+                    "set_by": "Ba/Mẹ (Phụ huynh)",
+                }
+            ],
+            "notifications": [
+                {"kind": "blocked_domain", "title": "Đã chặn roblox.com", "message": "Thuộc nhóm Trò chơi"}
+            ],
+        }
+        st = AgentStatus.from_dict(raw_from_service)
+        self.assertEqual(len(st.pending_block_events), 1)
+        self.assertEqual(st.pending_block_events[0]["subject"], "roblox.com")
+
 
 if __name__ == "__main__":
     unittest.main()

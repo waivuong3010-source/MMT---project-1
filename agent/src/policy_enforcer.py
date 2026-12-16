@@ -96,18 +96,27 @@ class PolicyEnforcer:
         domain: str,
         category_blocked_domains: set[str] | None = None,
     ) -> bool:
-        """Kiểm tra tên miền có bị chặn không (luôn ưu tiên whitelist NT6 trước)."""
+        """Kiểm tra tên miền có bị chặn không (luôn ưu tiên whitelist NT6 và allowed_domains trước)."""
         if self.is_domain_whitelisted(domain):
             return False
         if not self._policy:
+            return False
+
+        allowed_domains = self._policy.get("allowed_domains", [])
+        if any(_domain_matches(domain, a) for a in allowed_domains):
             return False
 
         custom_blocked = self._policy.get("custom_blocked_domains", [])
         if any(_domain_matches(domain, b) for b in custom_blocked):
             return True
 
-        if category_blocked_domains:
-            return any(_domain_matches(domain, b) for b in category_blocked_domains)
+        effective_categories = (
+            category_blocked_domains
+            if category_blocked_domains is not None
+            else set(self._policy.get("category_blocked_domains", []))
+        )
+        if effective_categories:
+            return any(_domain_matches(domain, b) for b in effective_categories)
 
         return False
 
@@ -118,6 +127,14 @@ class PolicyEnforcer:
 
         norm_name = exe_name.strip().lower()
         norm_hash = (exe_sha256 or "").strip().lower()
+
+        for entry in self._policy.get("allowed_apps", []):
+            entry_hash = str(entry.get("sha256", "")).strip().lower()
+            entry_name = str(entry.get("name", "")).strip().lower()
+            if entry_hash and norm_hash and entry_hash == norm_hash:
+                return False, ""
+            if not entry_hash and entry_name and entry_name == norm_name:
+                return False, ""
 
         for entry in self._policy.get("blocked_apps", []):
             entry_hash = str(entry.get("sha256", "")).strip().lower()

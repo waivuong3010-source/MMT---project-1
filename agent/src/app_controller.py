@@ -5,11 +5,34 @@ from __future__ import annotations
 from collections.abc import Callable
 import hashlib
 from pathlib import Path
+import sys
+import time
 
 import psutil
 
 from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
+
+
+def get_foreground_app_name() -> str | None:
+    """Lấy tên tiến trình cửa sổ đang tương tác trên Windows (không lấy tiêu đề cửa sổ - NT2)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return None
+        name = psutil.Process(pid.value).name()
+        return name.strip().lower() if name else None
+    except Exception:
+        return None
 
 
 def compute_file_sha256(file_path: str | Path) -> str | None:
@@ -106,3 +129,61 @@ class AppController:
                 continue
 
         return blocked_hits
+
+
+class ForegroundAppTracker:
+    """Theo dõi thời lượng ứng dụng đang mở phục vụ thống kê Top 10 app (F3/NT2)."""
+
+    def __init__(
+        self,
+        store: LocalStore,
+        enforcer: PolicyEnforcer,
+        foreground_fn: Callable[[], str | None] = get_foreground_app_name,
+        clock_fn: Callable[[], float] = time.monotonic,
+        flush_interval_sec: float = 60.0,
+    ) -> None:
+        self._store = store
+        self._enforcer = enforcer
+        self._foreground_fn = foreground_fn
+        self._clock_fn = clock_fn
+        self._flush_interval_sec = flush_interval_sec
+        self._current_app: str | None = None
+        self._started_at: float = 0.0
+
+    def _record_segment(self, app_name: str, duration_sec: int) -> None:
+        if duration_sec < 1:
+            return
+        policy = self._enforcer.current_policy or {}
+        device_id = self._store.get_state("device_id", "unknown") or "unknown"
+        child_id = self._store.get_state("child_id", policy.get("child_id", "unknown")) or "unknown"
+        policy_id = policy.get("policy_id", "unknown")
+        self._store.enqueue_event({
+            "device_id": device_id,
+            "child_id": child_id,
+            "type": "app_stop",
+            "subject": app_name,
+            "duration_sec": duration_sec,
+            "policy_id": policy_id,
+        })
+
+    def tick(self, is_paused: bool = False) -> None:
+        now = self._clock_fn()
+        active = None if is_paused else self._foreground_fn()
+        if self._current_app and active != self._current_app:
+            elapsed = int(round(max(0.0, now - self._started_at)))
+            self._record_segment(self._current_app, elapsed)
+            self._current_app = None
+
+        if active and active != self._current_app:
+            self._current_app = active
+            self._started_at = now
+        elif self._current_app and (now - self._started_at) >= self._flush_interval_sec:
+            elapsed = int(round(now - self._started_at))
+            self._record_segment(self._current_app, elapsed)
+            self._started_at = now
+
+    def flush(self) -> None:
+        if self._current_app:
+            elapsed = int(round(max(0.0, self._clock_fn() - self._started_at)))
+            self._record_segment(self._current_app, elapsed)
+            self._current_app = None

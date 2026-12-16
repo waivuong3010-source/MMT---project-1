@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import os
 import socket
 import threading
+import time
 
 from dnslib import CNAME, DNSRecord, QTYPE, RCODE, RR
 
@@ -41,20 +43,37 @@ SAFESEARCH_CNAME_MAP: dict[str, str] = {
     "m.youtube.com": "restrictmoderate.youtube.com",
 }
 
+_MULTI_PART_SUFFIXES: frozenset[str] = frozenset({
+    "com.vn", "edu.vn", "gov.vn", "net.vn", "org.vn", "ac.vn", "info.vn", "name.vn",
+    "health.vn", "int.vn", "biz.vn", "pro.vn",
+    "co.uk", "ac.uk", "gov.uk", "org.uk", "com.au", "edu.au", "co.jp", "com.sg", "edu.sg",
+    "org.in", "co.in", "ac.in", "edu.in", "gov.in", "com.br", "co.kr", "or.kr", "com.cn",
+    "edu.cn", "com.tw", "edu.tw", "co.th", "ac.th", "com.my", "edu.my", "com.ph", "co.id",
+    "ac.id", "co.nz", "github.io", "gitlab.io", "blogspot.com", "web.app",
+})
+
 
 def _extract_second_level_domain(domain: str) -> str:
     """Chuẩn hóa domain để ghi sự kiện (F3/NT2: không lưu path/URL đầy đủ)."""
     parts = [p for p in domain.strip().lower().rstrip(".").split(".") if p]
-    if len(parts) >= 2:
-        return ".".join(parts[-2:])
-    return ".".join(parts)
+    if len(parts) <= 2:
+        return ".".join(parts)
+    last_two = ".".join(parts[-2:])
+    if last_two in _MULTI_PART_SUFFIXES:
+        return ".".join(parts[-3:])
+    return last_two
 
 
-def forward_dns_udp(raw_query: bytes, upstream: tuple[str, int] = ("8.8.8.8", 53), timeout: float = 2.0) -> bytes:
+def forward_dns_udp(
+    raw_query: bytes,
+    upstream: tuple[str, int] | None = None,
+    timeout: float = 2.0,
+) -> bytes:
     """Chuyển tiếp gói tin DNS UDP lên upstream resolver."""
+    target = upstream or (os.environ.get("OGK_UPSTREAM_DNS", "8.8.8.8"), 53)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)
-        sock.sendto(raw_query, upstream)
+        sock.sendto(raw_query, target)
         data, _ = sock.recvfrom(4096)
         return data
 
@@ -69,17 +88,24 @@ class DNSProxyEngine:
         category_blocked_domains: set[str] | None = None,
         upstream_fn: Callable[[bytes], bytes] | None = None,
         on_block: Callable[[str, str], None] | None = None,
+        log_allowed_queries: bool = False,
+        query_log_cooldown_sec: float = 60.0,
     ) -> None:
         self._store = store
         self._enforcer = enforcer
         self._category_domains = category_blocked_domains or set()
         self._upstream_fn = upstream_fn or forward_dns_udp
         self._on_block = on_block
+        self._log_allowed_queries = log_allowed_queries
+        self._query_log_cooldown_sec = query_log_cooldown_sec
+        self._last_query_logged: dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def set_category_domains(self, domains: set[str]) -> None:
-        self._category_domains = {d.strip().lower().rstrip(".") for d in domains if d.strip()}
+        with self._lock:
+            self._category_domains = {d.strip().lower().rstrip(".") for d in domains if d.strip()}
 
-    def _log_blocked(self, qname: str, reason: str) -> None:
+    def _enqueue_domain_event(self, event_type: str, qname: str) -> None:
         policy = self._enforcer.current_policy or {}
         device_id = self._store.get_state("device_id", "unknown") or "unknown"
         child_id = self._store.get_state("child_id", policy.get("child_id", "unknown")) or "unknown"
@@ -88,13 +114,38 @@ class DNSProxyEngine:
         self._store.enqueue_event({
             "device_id": device_id,
             "child_id": child_id,
-            "type": "blocked_domain",
+            "type": event_type,
             "subject": _extract_second_level_domain(qname),
             "duration_sec": 0,
             "policy_id": policy_id,
         })
+
+    def _log_blocked(self, qname: str, reason: str) -> None:
+        self._enqueue_domain_event("blocked_domain", qname)
         if self._on_block:
             self._on_block(qname, reason)
+
+    def _log_allowed(self, qname: str) -> None:
+        if not self._log_allowed_queries:
+            return
+        sld = _extract_second_level_domain(qname)
+        if not sld:
+            return
+        now = time.monotonic()
+        with self._lock:
+            last = self._last_query_logged.get(sld, 0.0)
+            if (now - last) < self._query_log_cooldown_sec:
+                return
+            self._last_query_logged[sld] = now
+        self._enqueue_domain_event("domain_query", qname)
+
+    def _forward_or_servfail(self, request: DNSRecord, raw_query: bytes) -> bytes:
+        try:
+            return self._upstream_fn(raw_query)
+        except OSError:
+            reply = request.reply()
+            reply.header.rcode = RCODE.SERVFAIL
+            return reply.pack()
 
     def handle_query(self, raw_query: bytes) -> bytes:
         """Nhận gói tin DNS thô, áp dụng luật lọc/SafeSearch/DoH và trả gói tin phản hồi."""
@@ -116,10 +167,13 @@ class DNSProxyEngine:
 
         # 2. Bảo vệ whitelist vĩnh viễn NT6 (luôn cho phép)
         if self._enforcer.is_domain_whitelisted(qname):
-            return self._upstream_fn(raw_query)
+            self._log_allowed(qname)
+            return self._forward_or_servfail(request, raw_query)
 
         # 3. Chặn theo chính sách (domain + subdomain)
-        if self._enforcer.is_domain_blocked(qname, self._category_domains):
+        with self._lock:
+            cat_domains = set(self._category_domains)
+        if self._enforcer.is_domain_blocked(qname, cat_domains):
             self._log_blocked(qname, "Tên miền thuộc danh mục hoặc danh sách bị phụ huynh chặn.")
             reply = request.reply()
             reply.header.rcode = RCODE.NXDOMAIN
@@ -134,15 +188,12 @@ class DNSProxyEngine:
                 reply.add_answer(
                     RR(request.q.qname, QTYPE.CNAME, rdata=CNAME(target_cname), ttl=300)
                 )
+                self._log_allowed(qname)
                 return reply.pack()
 
         # 5. Chuyển tiếp bình thường lên upstream DNS
-        try:
-            return self._upstream_fn(raw_query)
-        except OSError:
-            reply = request.reply()
-            reply.header.rcode = RCODE.SERVFAIL
-            return reply.pack()
+        self._log_allowed(qname)
+        return self._forward_or_servfail(request, raw_query)
 
 
 class LocalDNSProxyServer:

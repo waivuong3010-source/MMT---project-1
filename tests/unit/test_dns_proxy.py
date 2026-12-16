@@ -102,3 +102,43 @@ def test_local_udp_dns_server_roundtrip(tmp_path: Path) -> None:
     finally:
         srv.stop()
         store.close()
+
+
+def test_dns_multipart_sld_query_dedup_and_nt6_upstream_error(tmp_path: Path) -> None:
+    def failing_upstream(_raw: bytes) -> bytes:
+        raise OSError("network unreachable")
+
+    store = LocalStore(tmp_path / "dns_adv.db")
+    store.set_state("device_id", "dev_01")
+    store.set_state("child_id", "child_01")
+    enforcer = PolicyEnforcer(store, SECRET)
+    pol = {
+        "policy_id": "pol_01",
+        "policy_version": 1,
+        "child_id": "child_01",
+        "permanent_whitelist_domains": ["111.gov.vn"],
+    }
+    pol["signature_hmac"] = compute_policy_hmac(pol, SECRET)
+    enforcer.apply_policy(pol)
+
+    # Nhánh NT6 gặp lỗi mạng không làm crash -> trả SERVFAIL và vẫn log domain_query chuẩn .edu.vn
+    engine = DNSProxyEngine(
+        store,
+        enforcer,
+        upstream_fn=failing_upstream,
+        log_allowed_queries=True,
+        query_log_cooldown_sec=60.0,
+    )
+    q_edu = DNSRecord.question("portal.truonghoc.edu.vn", "A").pack()
+    assert DNSRecord.parse(engine.handle_query(q_edu)).header.rcode == RCODE.SERVFAIL
+    # Truy vấn lặp lại cùng tên miền cấp 2 trong 60s -> không nhân bản sự kiện
+    assert DNSRecord.parse(engine.handle_query(q_edu)).header.rcode == RCODE.SERVFAIL
+
+    q_nt6 = DNSRecord.question("111.gov.vn", "A").pack()
+    assert DNSRecord.parse(engine.handle_query(q_nt6)).header.rcode == RCODE.SERVFAIL
+
+    events = store.get_pending_events()
+    subjects = [e["subject"] for e in events]
+    assert subjects == ["truonghoc.edu.vn", "111.gov.vn"]
+    assert all(e["type"] == "domain_query" for e in events)
+    store.close()

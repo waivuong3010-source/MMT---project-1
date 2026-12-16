@@ -1,13 +1,14 @@
-# Hướng dẫn cài đặt OGK-Agent dưới dạng Windows Service
+# Hướng dẫn cài đặt & vận hành OGK-Agent trên Windows
 
-> Yêu cầu: Chạy trên Windows 10/11 (x64) với quyền Administrator khi cài đặt. Tài khoản trẻ sử dụng hằng ngày **không** thuộc nhóm `Administrators`.
+> Yêu cầu: Chạy trên Windows 10/11 (x64) với quyền Administrator khi cài đặt dịch vụ. Tài khoản trẻ sử dụng hằng ngày **không** thuộc nhóm `Administrators`.
 
-## 1. Cài đặt môi trường & Sinh chứng chỉ TLS Lab
+## 1. Cài đặt môi trường & Chứng chỉ TLS Lab
 ```powershell
 cd agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+# Chỉ chạy nếu chưa có agent\certs\ca.crt và server.crt:
 python scripts\gen_lab_certs.py
 ```
 
@@ -24,15 +25,41 @@ icacls "C:\ProgramData\OGK-Agent" /inheritance:r
 icacls "C:\ProgramData\OGK-Agent" /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
 ```
 
-## 3. Đăng ký Windows Service (`LocalSystem`) & Recovery Options
+## 3. Ghép đôi thiết bị (Enrollment) với OGK-Server
+1. Đăng nhập Dashboard Phụ huynh (`https://localhost:8443/login`), chọn hồ sơ trẻ và bấm **Tạo mã ghép đôi (8 ký tự)**.
+2. Trong PowerShell **Run as Administrator**, nạp đúng khóa `OGK_HMAC_SECRET` từ `server\.env` (hoặc `server\data\dev_secrets.env`) và chạy lệnh ghép đôi:
+```powershell
+cd agent
+.\.venv\Scripts\Activate.ps1
+python src\service.py --enroll <MA_8_KY_TU> --server https://localhost:8443 --hmac-secret "<OGK_HMAC_SECRET_CUA_SERVER>"
+python src\service.py --status
+```
+*(Khóa, URL Server, mã ghim SHA-256 của `server.crt` và token thiết bị sẽ được lưu an toàn trong `C:\ProgramData\OGK-Agent\agent.db` để Windows Service `LocalSystem` tự dùng khi khởi động.)*
+
+## 4. Cài đặt & chạy Windows Service (`LocalSystem`) + Recovery Options
 Chạy trong PowerShell **Run as Administrator**:
 ```powershell
 python src\service.py install
 sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
 python src\service.py start
 ```
-*(Để gỡ cài đặt khi test: `python src\service.py stop` → `python src\service.py remove`).*
+- Trỏ DNS giao diện mạng (Wi-Fi/Ethernet) về `127.0.0.1` khi kiểm thử DNS Proxy thực tế (hoặc cấu hình khôi phục DHCP khi dừng test).
+- *(Gỡ cài đặt khi test: `python src\service.py stop` → `python src\service.py remove`).*
 
-## 4. Khởi chạy Tray UI trong phiên người dùng (User Session)
-- Tray UI bắt buộc phải hiển thị icon ở khay hệ thống (NT1 & cơ chế chống lạm dụng F5: nếu Tray UI ngừng gửi heartbeat, Service `OGKAgent` sẽ tự dừng).
-- Chạy `python src\tray_ui.py` ở phiên đăng nhập của trẻ (hoặc cấu hình Task Scheduler `At log on` cho người dùng).
+### Chạy thử nhanh ở chế độ Console (không cần cài Windows Service)
+Nếu chưa cài Service hoặc chạy thử bằng tài khoản thường (sẽ tự dùng DB tạm tại `agent\data\agent.db` nếu `ProgramData` đang khóa quyền):
+```powershell
+$env:OGK_IPC_TOKEN = "lab-ipc-token-123"
+python src\service.py --console
+```
+
+## 5. Khởi chạy Tray UI trong phiên người dùng (User Session)
+- Tray UI bắt buộc phải hiển thị icon ở khay hệ thống (NT1 & cơ chế chống lạm dụng F5: nếu Tray UI tắt hoặc ẩn icon > 45 giây, Service `OGKAgent` sẽ tự dừng).
+- Chạy trong phiên người dùng (mặc định kết nối `http://127.0.0.1:52111` và tự đọc token từ `C:\ProgramData\OGK-Agent-IPC\ipc_token.txt` hoặc `agent\data\ipc_token.txt`; có thể chỉ định thủ công qua `OGK_IPC_TOKEN`):
+```powershell
+python src\tray_ui.py
+# Hoặc truyền token thủ công từ lệnh `python src\service.py --status`:
+$env:OGK_IPC_TOKEN = "<IPC_TOKEN_TU_LENH_STATUS>"
+python src\tray_ui.py
+```
+*(Nếu cấu hình tự động cùng Windows Service, đặt `OGK_IPC_TOKEN` vào `C:\ProgramData\OGK-Agent\agent.env` cho Service và Task Scheduler `At log on` cho phiên người dùng.)*

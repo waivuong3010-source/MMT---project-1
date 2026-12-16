@@ -18,7 +18,9 @@ import abc
 import argparse
 import json
 import logging
+import math
 import os
+import sys
 import threading
 import time
 import urllib.error
@@ -72,9 +74,10 @@ class AgentStatus:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AgentStatus":
         if "used_seconds" in data and "used_minutes" not in data:
-            used = int(data.get("used_seconds", 0)) // 60
-            quota = int(data.get("quota_seconds", 5400)) // 60
-            remaining = int(data.get("remaining_seconds", max(0, quota * 60 - used * 60))) // 60
+            used = int(round(float(data.get("used_seconds", 0)) / 60.0))
+            quota = int(round(float(data.get("quota_seconds", 5400)) / 60.0))
+            rem_sec = float(data.get("remaining_seconds", max(0.0, quota * 60.0 - used * 60.0)))
+            remaining = 0 if rem_sec <= 0 else int(math.ceil(rem_sec / 60.0))
         else:
             used = int(data.get("used_minutes", 0))
             quota = int(data.get("quota_minutes", 90))
@@ -85,17 +88,18 @@ class AgentStatus:
         is_locked = bool(data.get("is_locked", data.get("should_lock", False)))
 
         pending_blocks = list(data.get("pending_block_events", []))
-        for notif in data.get("notifications", []):
-            kind = str(notif.get("kind", ""))
-            if kind in ("blocked_app", "blocked_domain"):
-                pending_blocks.append(
-                    {
-                        "type": kind,
-                        "subject": str(notif.get("title", "Không rõ")).replace("Đã chặn ", ""),
-                        "reason": str(notif.get("message", "Bị chặn theo chính sách gia đình")),
-                        "policy_id": str(data.get("policy_id", "pol_v1")),
-                    }
-                )
+        if not pending_blocks:
+            for notif in data.get("notifications", []):
+                kind = str(notif.get("kind", ""))
+                if kind in ("blocked_app", "blocked_domain"):
+                    pending_blocks.append(
+                        {
+                            "type": kind,
+                            "subject": str(notif.get("title", "Không rõ")).replace("Đã chặn ", ""),
+                            "reason": str(notif.get("message", "Bị chặn theo chính sách gia đình")),
+                            "policy_id": str(data.get("policy_id", "pol_v1")),
+                        }
+                    )
 
         return cls(
             child_name=str(data.get("child_name", "Em")),
@@ -268,19 +272,32 @@ class LocalHttpIPCClient(BaseIPCClient):
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else {"ok": True}
+        except urllib.error.HTTPError as exc:
+            try:
+                raw = exc.read().decode("utf-8")
+                parsed = json.loads(raw) if raw else {}
+                if isinstance(parsed, dict):
+                    parsed.setdefault("ok", False)
+                    parsed.setdefault("error", str(exc))
+                    return parsed
+            except (ValueError, OSError):
+                pass
+            logger.warning("IPC request %s %s failed with HTTP %s", method, path, exc.code)
+            return {"ok": False, "error": str(exc)}
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             logger.warning("IPC request %s %s failed: %s", method, path, exc)
             return {"ok": False, "error": str(exc)}
 
-    def send_tray_heartbeat(self, icon_visible: bool) -> Dict[str, Any]:
-        return self._request(
-            "POST",
-            "/ipc/tray-heartbeat",
-            {
-                "icon_visible": bool(icon_visible),
-                "ts": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+    def send_tray_heartbeat(
+        self, icon_visible: bool, idle_seconds: Optional[float] = None
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "icon_visible": bool(icon_visible),
+            "ts": datetime.now(timezone.utc).isoformat(),
+        }
+        if idle_seconds is not None:
+            payload["idle_seconds"] = max(0.0, float(idle_seconds))
+        return self._request("POST", "/ipc/tray-heartbeat", payload)
 
     def get_status(self) -> AgentStatus:
         res = self._request("GET", "/ipc/status")
@@ -494,6 +511,11 @@ class OGKTrayApp:
 
     def send_heartbeat_once(self) -> Dict[str, Any]:
         """Gửi 1 nhịp heartbeat sang Service để xác nhận icon đang hiển thị (F5)."""
+        if isinstance(self.ipc, LocalHttpIPCClient) and self.icon_visible:
+            return self.ipc.send_tray_heartbeat(
+                icon_visible=self.icon_visible,
+                idle_seconds=_get_user_idle_seconds(),
+            )
         return self.ipc.send_tray_heartbeat(icon_visible=self.icon_visible)
 
     def poll_once(self) -> List[Dict[str, Any]]:
@@ -797,14 +819,41 @@ class OGKTrayApp:
             self.send_heartbeat_once()
 
 
+def _get_user_idle_seconds() -> Optional[float]:
+    """Lấy thời gian idle của phiên người dùng Windows (Session 1+) để gửi kèm heartbeat."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+        lii = LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            now_ms = ctypes.windll.kernel32.GetTickCount64() & 0xFFFFFFFF
+            millis = (now_ms - lii.dwTime) & 0xFFFFFFFF
+            return max(0.0, millis / 1000.0)
+    except Exception:
+        pass
+    return None
+
+
 def _load_default_ipc_token() -> str:
     env_tok = os.environ.get("OGK_IPC_TOKEN", "").strip()
     if env_tok:
         return env_tok
+    local_dev_token = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data",
+        "ipc_token.txt",
+    )
     candidates = [
         os.environ.get("OGK_IPC_TOKEN_FILE", ""),
         r"C:\ProgramData\OGK-Agent-IPC\ipc_token.txt",
         r"C:\ProgramData\OGK-Agent\ipc_token.txt",
+        local_dev_token,
     ]
     for token_file in candidates:
         if not token_file:
@@ -823,8 +872,9 @@ def _load_default_ipc_token() -> str:
 def build_ipc_client_from_env(demo: bool = False) -> BaseIPCClient:
     if demo or os.environ.get("OGK_TRAY_DEMO", "0") == "1":
         return MockIPCClient()
+    default_port = os.environ.get("OGK_IPC_PORT", "52111").strip() or "52111"
     return LocalHttpIPCClient(
-        base_url=os.environ.get("OGK_IPC_URL", "http://127.0.0.1:52111"),
+        base_url=os.environ.get("OGK_IPC_URL", f"http://127.0.0.1:{default_port}"),
         local_token=_load_default_ipc_token(),
     )
 

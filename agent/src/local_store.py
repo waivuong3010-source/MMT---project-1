@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -84,6 +84,33 @@ class LocalStore:
                 """
                 CREATE INDEX IF NOT EXISTS idx_event_queue_sent_ts
                 ON event_queue (sent, ts)
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS local_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS device_requests_cache (
+                    local_id TEXT PRIMARY KEY,
+                    server_id TEXT,
+                    kind TEXT NOT NULL,
+                    requested_minutes INTEGER,
+                    subject TEXT,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    parent_note TEXT NOT NULL DEFAULT '',
+                    ts TEXT NOT NULL,
+                    synced INTEGER NOT NULL DEFAULT 0,
+                    notified INTEGER NOT NULL DEFAULT 0
+                )
                 """
             )
             self._conn.commit()
@@ -212,6 +239,195 @@ class LocalStore:
             self._conn.commit()
             return cur.rowcount
 
+    def purge_old_sent_events(self, retention_days: int = 90) -> int:
+        """Dọn dẹp cục bộ các sự kiện đã đồng bộ quá hạn lưu trữ (F3)."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM event_queue WHERE sent = 1 AND ts < ?",
+                (cutoff,),
+            )
+            self._conn.commit()
+            return cur.rowcount
+
+    # --- Nhật ký minh bạch cục bộ (NT5) ---
+
+    def add_audit_log(self, actor: str, action: str, ts: str | None = None) -> None:
+        now_ts = ts or datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO local_audit_logs (ts, actor, action) VALUES (?, ?, ?)",
+                (now_ts, actor, action),
+            )
+            self._conn.commit()
+
+    def get_recent_audit_logs(self, limit: int = 30) -> list[dict[str, str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts, actor, action FROM local_audit_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    # --- Cache & hàng đợi yêu cầu của trẻ (NT3) ---
+
+    def queue_child_request(
+        self,
+        kind: str,
+        reason: str,
+        requested_minutes: int | None = None,
+        subject: str | None = None,
+        synced: bool = False,
+        server_id: str | None = None,
+    ) -> str:
+        local_id = str(uuid.uuid4())
+        ts = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO device_requests_cache (
+                    local_id, server_id, kind, requested_minutes,
+                    subject, reason, status, parent_note, ts, synced, notified
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, 0)
+                """,
+                (local_id, server_id, kind, requested_minutes, subject, reason, ts, int(synced)),
+            )
+            self._conn.commit()
+        return local_id
+
+    def get_unsynced_child_requests(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT local_id, kind, requested_minutes, subject, reason, ts
+                FROM device_requests_cache
+                WHERE synced = 0
+                ORDER BY ts ASC
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def mark_child_request_synced(self, local_id: str, server_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE device_requests_cache SET synced = 1, server_id = ? WHERE local_id = ?",
+                (server_id, local_id),
+            )
+            self._conn.commit()
+
+    def sync_server_requests_and_pop_responses(
+        self, server_requests: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Cập nhật trạng thái yêu cầu từ Server và trả về các phản hồi mới duyệt/từ chối."""
+        new_responses: list[dict[str, Any]] = []
+        with self._lock:
+            for item in server_requests:
+                srv_id = str(item.get("id", ""))
+                status = str(item.get("status", "pending"))
+                note = str(item.get("parent_note") or "")
+                if not srv_id:
+                    continue
+                row = self._conn.execute(
+                    "SELECT local_id, status, notified FROM device_requests_cache WHERE server_id = ?",
+                    (srv_id,),
+                ).fetchone()
+                if row is None:
+                    self._conn.execute(
+                        """
+                        INSERT INTO device_requests_cache (
+                            local_id, server_id, kind, requested_minutes,
+                            subject, reason, status, parent_note, ts, synced, notified
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                        """,
+                        (
+                            srv_id,
+                            srv_id,
+                            str(item.get("kind", "extra_time")),
+                            item.get("requested_minutes"),
+                            item.get("subject"),
+                            str(item.get("reason", "")),
+                            status,
+                            note,
+                            str(item.get("ts") or datetime.now(timezone.utc).isoformat()),
+                            1 if status in ("approved", "denied") else 0,
+                        ),
+                    )
+                    continue
+
+                if status in ("approved", "denied") and int(row["notified"]) == 0:
+                    new_responses.append({"approved": status == "approved", "note": note})
+                    self._conn.execute(
+                        """
+                        UPDATE device_requests_cache
+                        SET status = ?, parent_note = ?, notified = 1
+                        WHERE local_id = ?
+                        """,
+                        (status, note, row["local_id"]),
+                    )
+                elif status != row["status"]:
+                    self._conn.execute(
+                        "UPDATE device_requests_cache SET status = ?, parent_note = ? WHERE local_id = ?",
+                        (status, note, row["local_id"]),
+                    )
+            self._conn.commit()
+        return new_responses
+
+    # --- Thống kê trong ngày phục vụ màn hình minh bạch trẻ (NT5) ---
+
+    def get_today_transparency_summary(self, start_utc: datetime) -> dict[str, Any]:
+        """Tổng hợp top app, top domain và số lần bị chặn từ start_utc đến hiện tại."""
+        app_seconds: dict[str, int] = {}
+        domain_counts: dict[str, int] = {}
+        blocked_count = 0
+
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT ts, type, subject, duration_sec
+                FROM event_queue
+                ORDER BY ts DESC
+                LIMIT 5000
+                """
+            ).fetchall()
+
+        for row in rows:
+            raw_ts = str(row["ts"])
+            if raw_ts.endswith("Z"):
+                raw_ts = raw_ts[:-1] + "+00:00"
+            try:
+                dt = datetime.fromisoformat(raw_ts)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if dt < start_utc:
+                continue
+
+            etype = row["type"]
+            subject = row["subject"]
+            duration = int(row["duration_sec"] or 0)
+            if etype in ("app_stop", "app_start") and duration > 0:
+                app_seconds[subject] = app_seconds.get(subject, 0) + duration
+            elif etype in ("domain_query", "blocked_domain"):
+                domain_counts[subject] = domain_counts.get(subject, 0) + 1
+            if etype in ("blocked_app", "blocked_domain"):
+                blocked_count += 1
+
+        top_apps = [
+            {"subject": subj, "minutes": round(sec / 60)}
+            for subj, sec in sorted(app_seconds.items(), key=lambda x: x[1], reverse=True)[:10]
+        ]
+        top_domains = [
+            {"subject": subj, "count": cnt}
+            for subj, cnt in sorted(domain_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+        ]
+        return {
+            "top_apps": top_apps,
+            "top_domains": top_domains,
+            "blocked_count": blocked_count,
+            "audit_logs": self.get_recent_audit_logs(),
+        }
+
     # --- Xóa toàn bộ dữ liệu cục bộ (WIPE_LOCAL_DATA) ---
 
     def wipe_all(self) -> None:
@@ -219,6 +435,8 @@ class LocalStore:
             self._conn.execute("DELETE FROM device_state")
             self._conn.execute("DELETE FROM policy_cache")
             self._conn.execute("DELETE FROM event_queue")
+            self._conn.execute("DELETE FROM local_audit_logs")
+            self._conn.execute("DELETE FROM device_requests_cache")
             self._conn.commit()
 
     def close(self) -> None:

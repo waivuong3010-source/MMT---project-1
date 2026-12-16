@@ -113,3 +113,23 @@ def test_monotonic_clock_resists_system_clock_tampering(tracker_env) -> None:
     status, _ = tracker.tick()
     assert status.used_seconds == pytest.approx(300.0)
     assert status.clock_tampered is True
+
+
+def test_external_idle_and_offline_lock_and_reset_for_wipe(tracker_env) -> None:
+    tracker, clock, _ = tracker_env
+    tracker.tick()
+
+    # external_idle_seconds > 300s -> không cộng thời gian
+    clock.mono += 120.0
+    status, _ = tracker.tick(external_idle_seconds=350.0)
+    assert status.used_seconds == pytest.approx(0.0)
+
+    # offline fail-closed ép khóa ngay
+    status, _ = tracker.tick(offline_force_lock_reason="Quá hạn ngoại tuyến")
+    assert status.should_lock is True
+    assert "Quá hạn" in status.lock_reason
+
+    tracker.reset_for_wipe()
+    status, _ = tracker.tick()
+    assert status.should_lock is False
+    assert status.used_seconds == pytest.approx(0.0)

@@ -104,3 +104,22 @@ def test_schedule_matrix_7x48_and_daily_quota(enforcer: PolicyEnforcer) -> None:
     assert enforcer.get_daily_quota_minutes(datetime(2026, 12, 7, 10, 0)) == 90
     # 2026-12-12 là Thứ 7
     assert enforcer.get_daily_quota_minutes(datetime(2026, 12, 12, 10, 0)) == 120
+
+
+def test_allowed_apps_and_policy_embedded_categories_and_allowed_domains(enforcer: PolicyEnforcer) -> None:
+    pol = make_signed_policy(
+        version=1,
+        blocked_apps=[{"name": "game.exe", "sha256": "deadbeef1234"}],
+        allowed_apps=[{"name": "game.exe", "sha256": "deadbeef1234"}],
+        category_blocked_domains=["social-sim.example"],
+        allowed_domains=["allow.social-sim.example"],
+    )
+    assert enforcer.apply_policy(pol) is True
+
+    # allowed_apps ưu tiên hơn blocked_apps
+    blocked, _ = enforcer.is_app_blocked("game.exe", "deadbeef1234")
+    assert blocked is False
+
+    # category_blocked_domains từ chính sách tự áp dụng khi không truyền tham số ngoài
+    assert enforcer.is_domain_blocked("social-sim.example") is True
+    assert enforcer.is_domain_blocked("allow.social-sim.example") is False

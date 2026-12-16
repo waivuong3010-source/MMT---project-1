@@ -74,3 +74,33 @@ def test_app_controller_blocks_renamed_exe_and_logs_event(tmp_path: Path) -> Non
     assert events[0]["type"] == "blocked_app"
     assert events[0]["subject"] == "hoc_toan.exe"
     store.close()
+
+
+def test_foreground_app_tracker_logs_app_stop_duration(tmp_path: Path) -> None:
+    from src.app_controller import ForegroundAppTracker
+
+    store = LocalStore(tmp_path / "fg.db")
+    store.set_state("device_id", "dev_01")
+    store.set_state("child_id", "child_01")
+    enforcer = PolicyEnforcer(store, SECRET)
+
+    state = {"app": "msedge.exe", "now": 100.0}
+    tracker = ForegroundAppTracker(
+        store,
+        enforcer,
+        foreground_fn=lambda: state["app"],
+        clock_fn=lambda: state["now"],
+    )
+    tracker.tick()
+    state["now"] = 145.0
+    state["app"] = "scratch.exe"
+    tracker.tick()
+    state["now"] = 165.0
+    tracker.flush()
+
+    events = store.get_pending_events()
+    assert [(e["type"], e["subject"], e["duration_sec"]) for e in events] == [
+        ("app_stop", "msedge.exe", 45),
+        ("app_stop", "scratch.exe", 20),
+    ]
+    store.close()

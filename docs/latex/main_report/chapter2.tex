@@ -1,14 +1,74 @@
 \chapter{Kiến trúc Hệ thống \& Giao thức Đồng bộ}
 
 \section{Kiến trúc tổng thể Client--Server}
-\todo{Chèn sơ đồ kiến trúc tổng thể (\texttt{OGK-Agent}, \texttt{OGK-Server}, Dashboard phụ huynh) và mô tả trách nhiệm từng thành phần.}
+Hệ thống OGK được thiết kế theo mô hình phân tán gồm ba khối phối hợp chặt chẽ: \textbf{OGK-Agent} chạy trên máy Windows của trẻ (tách biệt lớp dịch vụ hệ thống \texttt{LocalSystem} và giao diện khay \texttt{User Session}), \textbf{OGK-Server} đóng vai trò máy chủ điều phối trung tâm qua HTTPS TLS 1.2+/1.3 và WebSocket, cùng \textbf{Dashboard Phụ huynh / Màn hình Trẻ} hiển thị trên trình duyệt web di động và máy tính.
+
+\begin{figure}[H]
+\centering
+{\linespread{1.08}\selectfont
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    blk/.style={rectangle, rounded corners=3pt, draw=central_blue, thick, fill=docs_lightgray, text width=4.8cm, minimum height=1.25cm, inner sep=6pt, align=center, font=\scriptsize},
+    srv/.style={rectangle, rounded corners=3pt, draw=docs_darkblue, thick, fill=blue!6, text width=4.8cm, minimum height=1.25cm, inner sep=6pt, align=center, font=\scriptsize},
+    ui/.style={rectangle, rounded corners=3pt, draw=success_green, thick, fill=success_green!8, text width=4.8cm, minimum height=1.2cm, inner sep=6pt, align=center, font=\scriptsize},
+    arr/.style={<->, >=stealth, thick}
+]
+\node[blk] (agent_svc) at (0, 0) {\textbf{OGK-Agent Service (\texttt{LocalSystem})}\\DNS Proxy (\texttt{127.0.0.1:53}) $\cdot$ App SHA-256\\Screen-time Monotonic $\cdot$ SQLite WAL};
+\node[ui] (tray) at (0, -3.4) {\textbf{Tray UI (\texttt{User Session})}\\Icon minh bạch (NT1) $\cdot$ Cảnh báo 10/5/1p\\Giải thích chặn NT4 $\cdot$ Yêu cầu NT3};
+\node[srv] (server) at (10.2, 0) {\textbf{OGK-Server (FastAPI + Uvicorn)}\\HTTPS TLS 1.2+/1.3 (\texttt{:8443}) $\cdot$ SQLite WAL\\HMAC Policy $\cdot$ WebSocket \texttt{/commands}};
+\node[ui] (dash) at (10.2, -3.4) {\textbf{Dashboard Web (Jinja2 + HTMX)}\\Phụ huynh (\texttt{parent}) \& Trẻ (\texttt{child-view})\\Lịch $7\times 48$ $\cdot$ Lệnh khẩn $\cdot$ Audit Log};
+
+\draw[arr] (agent_svc) -- node[right, xshift=4pt, font=\scriptsize, align=left] {IPC \texttt{127.0.0.1:52111}\\Token + Heartbeat F5} (tray);
+\draw[arr] (agent_svc) -- node[above, yshift=5pt, font=\scriptsize, align=center] {HTTPS Pinning + WSS\\\texttt{/enroll}, \texttt{/heartbeat}, \texttt{/events}} (server);
+\draw[arr] (server) -- node[right, xshift=4pt, font=\scriptsize, align=left] {Cookie \texttt{HttpOnly}\\CSRF + RBAC/IDOR} (dash);
+\end{tikzpicture}%
+}%
+}
+\caption{Kiến trúc tổng thể Client--Server của hệ thống OGK}
+\label{fig:ogk_architecture}
+\end{figure}
+
+Bảng~\ref{tab:arch_responsibilities} tóm tắt trách nhiệm của từng thành phần và hợp đồng giao tiếp nội bộ (\texttt{docs/\allowbreak TECH\_CONTRACT.md}).
+
+\begin{table}[H]
+\centering
+\caption{Phân tách trách nhiệm các khối thành phần trong OGK}
+\label{tab:arch_responsibilities}
+\scriptsize
+\begin{tabularx}{\textwidth}{|p{3.4cm}|X|}
+\hline
+\textbf{Thành phần} & \textbf{Trách nhiệm chính} \\
+\hline
+\texttt{OGK-Agent Service} (\texttt{agent/src/service.py}) & Chạy nền dưới quyền \texttt{LocalSystem}; thực thi chặn DNS tại \texttt{127.0.0.1:53}, kiểm soát tiến trình theo SHA-256, đếm screen-time đơn điệu, lưu cache SQLite khóa ACL và đồng bộ với Server. \\
+\hline
+\texttt{Tray UI} (\texttt{agent/src/tray\_ui.py}) & Chạy trong phiên người dùng thường; bảo đảm biểu tượng khay luôn hiện (gửi heartbeat F5 sang Service), hiển thị cảnh báo, giải thích chặn NT4 và gửi yêu cầu NT3. \\
+\hline
+\texttt{OGK-Server} (\texttt{server/app/}) & Quản lý \texttt{1 phụ huynh : n trẻ : m thiết bị}; cấp mã ghép, ký HMAC-SHA256 cho chính sách, tiếp nhận lô sự kiện chuẩn 7 trường F3, đẩy lệnh khẩn WebSocket $<5$\,s, ghi Audit Log và tự xóa dữ liệu quá 90 ngày. \\
+\hline
+\texttt{Dashboard} (\texttt{dashboard/}) & Giao diện web responsive cho phụ huynh cấu hình hạn mức, lịch tuần $7\times 48$, duyệt yêu cầu NT3, xem báo cáo/Audit Log và cung cấp góc nhìn minh bạch cho \texttt{child-view} (NT5). \\
+\hline
+\end{tabularx}
+\end{table}
 
 \section{Đặc tả giao thức \& Vòng đời}
 \subsection{Ghép đôi thiết bị (Enrollment)}
-\todo{Đặc tả luồng mã ghép 8 ký tự (hạn 10 phút), device fingerprint, cấp cặp token.}
+Quá trình ghép đôi bảo đảm sự đồng ý minh bạch của cha mẹ (Điều 20 NĐ 13/2023/NĐ-CP) và thiết lập kênh tin cậy mật mã trước khi Agent được phép thực thi luật:
+\begin{enumerate}
+    \item Phụ huynh đăng nhập Dashboard, chọn hồ sơ trẻ và gọi \texttt{POST /enroll/code} (kèm CSRF token) để sinh mã 8 ký tự ngẫu nhiên từ bảng chữ 32 ký tự an toàn (loại \texttt{0/O/1/I}), hiệu lực đúng \textbf{10 phút} và chỉ dùng một lần.
+    \item Trên máy trẻ, quản trị viên chạy \texttt{service.py --enroll <CODE>}. Agent tính \textit{device fingerprint} cục bộ, xác minh chứng chỉ máy chủ qua \textbf{TLS Certificate Pinning} (SHA-256 của \texttt{server.crt} + Root CA lab \texttt{ca.crt}) rồi gửi \texttt{POST /enroll}.
+    \item Server lưu lại người tạo mã, thời điểm và địa chỉ IP làm bằng chứng đồng thuận, cấp \texttt{device\_id}, \texttt{access\_token} (hạn \textbf{15 phút}) và \texttt{refresh\_token} (hạn 30 ngày, xoay vòng một lần qua \texttt{POST /enroll/refresh} mỗi khi nhận HTTP 401). Khi phụ huynh thu hồi thiết bị (\texttt{POST /devices/\{id\}/revoke}), toàn bộ token bị vô hiệu hóa và WebSocket bị đóng ngay với mã \texttt{4401}.
+\end{enumerate}
 
 \subsection{Nhịp tim (Heartbeat 60s) \& Lệnh khẩn WebSocket}
-\todo{Đặc tả đồng bộ \texttt{policy\_version}, xử lý lệnh khẩn độ trễ dưới 5 giây.}
+\begin{itemize}
+    \item \textbf{Chu kỳ đồng bộ 60 giây:} Mỗi 60 giây, Agent gọi \texttt{POST /heartbeat} gửi \texttt{policy\_version}, \texttt{used\_seconds\_today}, \texttt{is\_locked}, \texttt{agent\_utc\_ts}. Server trả về \texttt{latest\_\allowbreak policy\_\allowbreak version}, \texttt{server\_utc\_ts}, trạng thái lệch đồng hồ (M6) và danh sách \texttt{pending\_commands}. Nếu \texttt{latest\_\allowbreak policy\_\allowbreak version} lớn hơn bản cục bộ, Agent tải \texttt{GET /policy}, kiểm tra chữ ký \textbf{HMAC-SHA256} (\texttt{canonical\_\allowbreak policy\_bytes}) rồi mới lưu và áp dụng (đo thực tế toàn khâu tải + xác minh chỉ mất $p_{50}=12.5$\,ms). Sau đó Agent xả lô sự kiện chưa gửi qua \texttt{POST /events} (tối đa 500 bản ghi/lô) và đồng bộ phản hồi yêu cầu của trẻ (\texttt{GET /device/requests}).
+    \item \textbf{Kênh lệnh khẩn thời gian thực ($<5$\,s):} Song song với heartbeat, một luồng bất đồng bộ duy trì kết nối \texttt{WSS /commands} (xác thực Bearer token). Khi phụ huynh nhấn \textbf{Khóa ngay (\texttt{LOCK\_NOW})}, \textbf{Mở khóa (\texttt{UNLOCK\_NOW})}, \textbf{Cộng 15 phút (\texttt{ADD\_15\_MIN})} hoặc \textbf{Xóa toàn bộ dữ liệu (\texttt{WIPE\_LOCAL\_DATA})}, \texttt{CommandHub} đẩy tức thì xuống Agent với độ trễ $<5$\,s. Nếu máy đang ngoại tuyến, lệnh nằm trong hàng đợi Server để giao bù ngay khi có heartbeat kế tiếp và đánh dấu \texttt{delivered\_at} chống thực thi lặp.
+\end{itemize}
 
 \subsection{Chế độ ngoại tuyến \& Chính sách hết hạn}
-\todo{Đặc tả hàng đợi sự kiện cục bộ, \texttt{idempotency\_key}, lập luận bảo vệ lựa chọn \textit{fail-open} hoặc \textit{fail-closed} sau $N$ ngày mất kết nối.}
+Khi mất mạng hoặc \texttt{OGK-Server} tạm ngừng hoạt động, Agent tiếp tục áp dụng bản chính sách đã xác minh trong \texttt{policy\_cache} (SQLite) và ghi mọi sự kiện mới vào \texttt{event\_queue} kèm \texttt{idempotency\_key} (UUIDv4) để Server tự động bỏ qua bản trùng (\texttt{duplicates}) khi đồng bộ lại.
+
+Đối với tình huống mất kết nối kéo dài quá số ngày ân hạn (\texttt{offline\_grace\_days}, mặc định 3 ngày), hệ thống hỗ trợ cả hai chế độ \texttt{fail-open} và \texttt{fail-closed}, trong đó nhóm chọn \textbf{\texttt{fail-open} làm mặc định cho nhóm 6--11 tuổi}:
+\begin{itemize}
+    \item \textbf{Lý do chọn \texttt{fail-open} mặc định:} Trẻ học trực tuyến ở vùng mạng không ổn định hoặc mất Internet vài ngày không bị khóa cứng hoàn toàn máy tính (vẫn duy trì bộ lọc cache và giới hạn giờ bình thường, đồng thời bảo toàn quyền học tập và liên hệ khẩn cấp NT6). Nếu phụ huynh cần siết chặt kỷ luật hơn, Dashboard cho phép chuyển sang \texttt{fail-closed} ngay trong chính sách (đã kiểm thử tự động cả nhánh \texttt{fail-closed} khi quá hạn 3 ngày trong \texttt{test\_offline\_fail\_closed\_and\_remote\_commands}).
+\end{itemize}

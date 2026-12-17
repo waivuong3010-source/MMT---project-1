@@ -1,0 +1,127 @@
+{
+  "timestamp_utc": "2026-12-17T10:17:43.415659+00:00",
+  "environment": {
+    "os": "Windows 10 (10.0.26300)",
+    "python": "3.11.1",
+    "cpu_logical": 12,
+    "ram_total_gb": 15.73,
+    "samples_per_metric": 35
+  },
+  "cpu_percent_idle_service_only": {
+    "n": 35,
+    "min": 0.0,
+    "mean": 0.072,
+    "p50": 0.0,
+    "p95": 0.642,
+    "max": 0.642
+  },
+  "ram_mb_idle_service_only": {
+    "n": 35,
+    "min": 36.895,
+    "mean": 36.897,
+    "p50": 36.898,
+    "p95": 36.898,
+    "max": 36.898
+  },
+  "cpu_percent_idle_total": {
+    "n": 35,
+    "min": 0.0,
+    "mean": 0.073,
+    "p50": 0.0,
+    "p95": 0.642,
+    "max": 0.642
+  },
+  "ram_mb_idle_total": {
+    "n": 35,
+    "min": 56.594,
+    "mean": 56.595,
+    "p50": 56.594,
+    "p95": 56.594,
+    "max": 56.613
+  },
+  "cpu_percent_peak_total": {
+    "n": 35,
+    "min": 0.642,
+    "mean": 3.039,
+    "p50": 3.192,
+    "p95": 4.607,
+    "max": 6.267
+  },
+  "ram_mb_peak_total": {
+    "n": 35,
+    "min": 56.598,
+    "mean": 56.655,
+    "p50": 56.668,
+    "p95": 56.684,
+    "max": 56.695
+  },
+  "ram_mb_peak_service_only": {
+    "n": 10,
+    "min": 36.941,
+    "mean": 36.941,
+    "p50": 36.941,
+    "p95": 36.941,
+    "max": 36.941
+  },
+  "dns_no_agent_ms": {
+    "n": 35,
+    "min": 27.138,
+    "mean": 39.101,
+    "p50": 34.285,
+    "p95": 73.713,
+    "max": 96.206
+  },
+  "dns_no_agent_timeouts": 1,
+  "dns_agent_forward_idle_ms": {
+    "n": 35,
+    "min": 31.197,
+    "mean": 36.931,
+    "p50": 32.727,
+    "p95": 68.898,
+    "max": 84.099
+  },
+  "dns_agent_forward_idle_timeouts": 0,
+  "dns_agent_local_block_idle_ms": {
+    "n": 35,
+    "min": 0.462,
+    "mean": 0.662,
+    "p50": 0.661,
+    "p95": 0.839,
+    "max": 0.952
+  },
+  "dns_agent_forward_peak_ms": {
+    "n": 35,
+    "min": 28.492,
+    "mean": 50.504,
+    "p50": 32.635,
+    "p95": 96.827,
+    "max": 338.05
+  },
+  "dns_agent_local_block_peak_ms": {
+    "n": 35,
+    "min": 0.222,
+    "mean": 0.416,
+    "p50": 0.288,
+    "p95": 0.89,
+    "max": 1.283
+  },
+  "policy_sync": {
+    "child_id": "child_cd527aabce41",
+    "sync_apply_ms": {
+      "n": 35,
+      "min": 11.734,
+      "mean": 13.185,
+      "p50": 12.507,
+      "p95": 16.606,
+      "max": 21.99
+    },
+    "heartbeat_rtt_ms": {
+      "n": 5,
+      "min": 5.021,
+      "mean": 5.413,
+      "p50": 5.405,
+      "p95": 5.826,
+      "max": 5.894
+    }
+  }
+}

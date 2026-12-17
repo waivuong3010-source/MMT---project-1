@@ -1,0 +1,47 @@
+{
+  "timestamp_utc": "2026-12-17T10:37:30.485025+00:00",
+  "m6": {
+    "clock_skew_threshold_sec": 120.0,
+    "local_monotonic_test": {
+      "used_before_rollback_sec": 600.0,
+      "used_after_3h_rollback_plus_60s": 660.0,
+      "clock_tampered_detected": true
+    },
+    "live_server_heartbeat_3h_rollback": {
+      "clock_skew_sec": -10800,
+      "clock_skew_warning": true,
+      "status_code": 200
+    },
+    "live_server_heartbeat_restored": {
+      "clock_skew_sec": 0,
+      "clock_skew_warning": false
+    }
+  },
+  "m3": {
+    "programdata_acl": {
+      "non_admin_blocked": true,
+      "detail": "Non-Admin bị từ chối ghi C:\\ProgramData\\OGK-Agent ([Errno 13] Permission denied: 'C:\\\\ProgramData\\\\OGK-Agent\\\\.m3_acl_probe')"
+    },
+    "doh_dns_proxy_blocking": {
+      "use-application-dns.net": "NXDOMAIN",
+      "mask.icloud.com": "NXDOMAIN",
+      "dns.google": "NXDOMAIN",
+      "cloudflare-dns.com": "NXDOMAIN",
+      "dns.quad9.net": "NXDOMAIN"
+    },
+    "dot_port_853_tcp": {
+      "reachable": true,
+      "detail": "TCP 8.8.8.8:853 kết nối thành công"
+    },
+    "direct_ip_443_tcp": {
+      "reachable": true,
+      "detail": "TCP 104.26.7.19:443 kết nối thành công"
+    },
+    "app_sha256_renamed_exe": {
+      "exe_name": "notepad_renamed.exe",
+      "sha256_prefix": "bfb8d13ab994a939",
+      "blocked": true,
+      "reason": "Ứng dụng bị chặn theo mã SHA-256 (vpn_client.exe)"
+    }
+  }
+}

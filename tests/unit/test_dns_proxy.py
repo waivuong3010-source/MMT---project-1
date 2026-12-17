@@ -3,6 +3,7 @@
 from pathlib import Path
 import socket
 import sys
+import time
 
 from dnslib import A, DNSRecord, QTYPE, RCODE, RR
 
@@ -142,3 +143,27 @@ def test_dns_multipart_sld_query_dedup_and_nt6_upstream_error(tmp_path: Path) ->
     assert subjects == ["truonghoc.edu.vn", "111.gov.vn"]
     assert all(e["type"] == "domain_query" for e in events)
     store.close()
+
+
+def test_local_udp_dns_server_survives_client_disconnect(tmp_path: Path) -> None:
+    """Client đóng socket UDP sớm (gây ICMP Port Unreachable / WinError 10054) không làm chết DNS server."""
+    store, engine = make_engine(tmp_path)
+    srv = LocalDNSProxyServer(engine, host="127.0.0.1", port=0)
+    srv.start()
+    try:
+        q_drop = DNSRecord.question("roblox.com", "A").pack()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_drop:
+            s_drop.sendto(q_drop, ("127.0.0.1", srv.bound_port))
+        time.sleep(0.05)  # Đảm bảo phản hồi UDP va vào cổng đã đóng và sinh ICMP Port Unreachable
+
+        # Gửi tiếp truy vấn mới sau khi socket trước đã đóng -> server vẫn phản hồi bình thường
+        q_ok = DNSRecord.question("edu.example.org", "A").pack()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_ok:
+            s_ok.settimeout(2.0)
+            s_ok.sendto(q_ok, ("127.0.0.1", srv.bound_port))
+            data, _ = s_ok.recvfrom(4096)
+        resp = DNSRecord.parse(data)
+        assert resp.header.rcode == RCODE.NOERROR
+    finally:
+        srv.stop()
+        store.close()

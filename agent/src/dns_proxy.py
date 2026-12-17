@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import os
 import socket
+import sys
 import threading
 import time
 
@@ -196,6 +197,32 @@ class DNSProxyEngine:
         return self._forward_or_servfail(request, raw_query)
 
 
+def _disable_udp_connreset(sock: socket.socket) -> None:
+    """Tắt SIO_UDP_CONNRESET trên Windows để ICMP Port Unreachable không làm rớt vòng lặp UDP."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        sio_udp_connreset = 0x9800000C
+        flag = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+        ctypes.windll.ws2_32.WSAIoctl(
+            ctypes.c_size_t(sock.fileno()),
+            wintypes.DWORD(sio_udp_connreset),
+            ctypes.byref(flag),
+            wintypes.DWORD(ctypes.sizeof(flag)),
+            None,
+            wintypes.DWORD(0),
+            ctypes.byref(returned),
+            None,
+            None,
+        )
+    except Exception:
+        pass
+
+
 class LocalDNSProxyServer:
     """UDP DNS Proxy lắng nghe tại 127.0.0.1:53."""
 
@@ -228,6 +255,7 @@ class LocalDNSProxyServer:
         try:
             sock.bind((self._host, self._port))
             sock.settimeout(0.5)
+            _disable_udp_connreset(sock)
         except OSError:
             sock.close()
             raise
@@ -241,9 +269,11 @@ class LocalDNSProxyServer:
         while self._running:
             try:
                 data, addr = self._sock.recvfrom(4096)
-            except TimeoutError:
+            except (TimeoutError, ConnectionResetError):
                 continue
-            except OSError:
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 10054 and self._running:
+                    continue
                 break
             threading.Thread(
                 target=self._respond,

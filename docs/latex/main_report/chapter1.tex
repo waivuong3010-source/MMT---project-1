@@ -1,22 +1,63 @@
 \chapter{Tổng quan \& Cơ sở Thiết kế}
 
 \section{Đặt vấn đề \& Mục tiêu học tập (LO1--LO6)}
-\todo{Trình bày bối cảnh sử dụng máy tính của trẻ em và 6 mục tiêu học tập LO1--LO6.}
+Trẻ em ngày càng tiếp xúc sớm với máy tính cá nhân cho nhu cầu học tập trực tuyến và giải trí, kéo theo nguy cơ mất cân bằng thời gian sử dụng, tiếp cận nội dung không phù hợp lứa tuổi hoặc bị lộ thông tin cá nhân trên không gian mạng. Tuy nhiên, phần lớn công cụ kiểm soát truyền thống vận hành theo hướng giám sát kín (thu thập URL chi tiết, chụp màn hình hoặc ẩn dịch vụ), dễ biến thành công cụ theo dõi lén và tạo tâm lý đối phó ở trẻ.
+
+Đồ án \textbf{OGK} xây dựng giải pháp quản lý việc sử dụng máy tính trên Windows 10/11 theo hướng \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, hướng tới 6 mục tiêu học tập cốt lõi:
+\begin{itemize}
+    \item \textbf{LO1:} Thiết kế kiến trúc client--server phân tán gồm tác tử đầu cuối (\texttt{OGK-Agent}), máy chủ điều phối (\texttt{OGK-Server}) và bảng điều khiển web; đặc tả rõ giao thức đồng bộ cấu hình và sự kiện.
+    \item \textbf{LO2:} Hiện thực và giải thích cơ chế kiểm soát truy cập mạng ở tầng phân giải tên miền (DNS) và tầng tiến trình (\textit{process}) trên hệ điều hành Windows.
+    \item \textbf{LO3:} Phân tích các đường vòng (\textit{bypass}) mà người dùng cuối có thể sử dụng và đề xuất biện pháp đối phó tương xứng, có nêu rõ giới hạn.
+    \item \textbf{LO4:} Áp dụng nguyên tắc bảo mật (xác thực, mã hóa, phân quyền, nhật ký kiểm toán) và nguyên tắc tối thiểu dữ liệu (\textit{data minimisation}) cho dữ liệu cá nhân trẻ em.
+    \item \textbf{LO5:} Vận dụng khung pháp lý Việt Nam về bảo vệ trẻ em trên không gian mạng vào quyết định thiết kế cụ thể trong mã nguồn.
+    \item \textbf{LO6:} Đo lường, kiểm thử và bảo vệ được các lựa chọn kỹ thuật của nhóm trước phản biện trực tiếp.
+\end{itemize}
 
 \section{Triết lý thiết kế minh bạch với trẻ (NT1--NT6)}
-\todo{Trình bày biểu hiện cụ thể của 6 nguyên tắc NT1--NT6 và danh mục cấm trong sản phẩm.}
+Toàn bộ kiến trúc của OGK tuân thủ bắt buộc sáu nguyên tắc minh bạch với trẻ (Bảng~\ref{tab:nt_principles}) và kiên quyết không hiện thực bốn hạng mục trong danh mục cấm.
+
+\begin{table}[H]
+\centering
+\caption{Sáu nguyên tắc thiết kế minh bạch với trẻ (NT1--NT6)}
+\label{tab:nt_principles}
+\scriptsize
+\begin{tabularx}{\textwidth}{|c|p{3.3cm}|X|}
+\hline
+\textbf{\#} & \textbf{Nguyên tắc} & \textbf{Hiện thực cụ thể trong hệ thống OGK} \\
+\hline
+NT1 & Trẻ biết mình đang được hỗ trợ & Biểu tượng khay hệ thống luôn hiển thị khi Agent chạy (không cho ẩn); thông báo khởi động rõ ràng; màn hình \emph{``Ứng dụng này ghi nhận gì về em?''} viết bằng ngôn ngữ học sinh cấp 1 (\texttt{docs/PRIVACY.md}). \\
+\hline
+NT2 & Tối thiểu dữ liệu & Chỉ thu thập siêu dữ liệu đúng 7 trường F3 (tên \texttt{.exe}, tên miền cấp hai, thời lượng, dấu thời gian); tuyệt đối không lưu URL đầy đủ, tiêu đề cửa sổ, nội dung gõ phím hay ảnh màn hình. \\
+\hline
+NT3 & Trẻ có tiếng nói & Tray UI tích hợp nút \emph{``Xin thêm giờ''} và \emph{``Em nghĩ trang này bị chặn nhầm''}; mọi yêu cầu đều có trạng thái duyệt và lời nhắn phản hồi từ phụ huynh. \\
+\hline
+NT4 & Mọi hành động phải giải thích được & Khi chặn ứng dụng hoặc tên miền, Tray UI bật thông báo nêu rõ đối tượng, lý do áp dụng, mã chính sách (\texttt{policy\_id}) và người đặt luật (Ba/Mẹ), không chặn im lặng hay giả lỗi mạng. \\
+\hline
+NT5 & Minh bạch hai chiều & Trẻ xem được cùng bộ báo cáo \emph{``Hôm nay em đã dùng gì?''} (qua Tray UI và vai trò \texttt{child-view}) và toàn bộ nhật ký thay đổi luật (\textit{Audit Log}) của phụ huynh. \\
+\hline
+NT6 & An toàn có ưu tiên tuyệt đối & Khóa cứng danh sách miễn chặn vĩnh viễn (\texttt{111.gov.vn}, \texttt{tongdai111.vn}, \texttt{chinhphu.vn}, \texttt{moet.gov.vn}) và giữ khả năng gọi khẩn cấp của hệ điều hành khi khóa máy. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\paragraph{Danh mục cấm tuyệt đối trong đồ án:}
+Hệ thống \textbf{không} hiện thực: (1) đọc nội dung tin nhắn, email, tài liệu cá nhân; (2) ẩn tiến trình, ẩn dịch vụ, kỹ thuật rootkit hoặc chống gỡ kiểu mã độc; (3) gửi dữ liệu sang bên thứ ba; (4) thử nghiệm trên trẻ em thật hoặc trên máy người khác khi chưa có sự đồng ý. Mọi tên miền nhạy cảm trong kiểm thử đều dùng tên miền mô phỏng trung tính (\texttt{.test}/\texttt{.example} theo RFC 2606/6761).
 
 \section{Vận dụng khung pháp lý Việt Nam}
 Bảng dưới đây ánh xạ từng quy định pháp lý sang quyết định thiết kế cụ thể trong mã nguồn.
 
-\begin{table}[H]
-\centering
+{\linespread{1.15}\selectfont\scriptsize
+\begin{longtable}{|p{3.2cm}|p{5.8cm}|p{6.0cm}|}
 \caption{Vận dụng khung pháp lý Việt Nam vào thiết kế OGK}
-\label{tab:legal_mapping}
-\begin{tabularx}{\textwidth}{|p{3.4cm}|X|X|}
+\label{tab:legal_mapping} \\
 \hline
 \textbf{Quy định} & \textbf{Nội dung liên quan} & \textbf{Quyết định thiết kế trong OGK} \\
 \hline
+\endfirsthead
+\hline
+\textbf{Quy định} & \textbf{Nội dung liên quan} & \textbf{Quyết định thiết kế trong OGK} \\
+\hline
+\endhead
 NĐ 13/2023/NĐ-CP \cite{nd13_2023} -- sự đồng ý & Xử lý dữ liệu cá nhân của trẻ em cần sự đồng ý của cha mẹ/người giám hộ; trẻ từ đủ 7 tuổi cũng phải đồng ý (Điều 20). & Ghép đôi bắt buộc phụ huynh đăng nhập và tạo mã 8 ký tự (hạn 10 phút); server lưu người tạo mã, thời điểm, IP (\texttt{devices.consent\_*}, \texttt{audit\_logs}). Tray UI hiển thị màn hình ``Ứng dụng này ghi nhận gì về em'' khi khởi động (NT1). \\
 \hline
 NĐ 13/2023 -- nguyên tắc xử lý & Giới hạn mục đích, tối thiểu hóa, giới hạn thời gian lưu trữ, quyền xóa dữ liệu. & Lược đồ sự kiện cố định 7 trường, server từ chối trường lạ; URL rút về tên miền cấp hai; tự xóa sau 90 ngày; nút ``Xóa toàn bộ dữ liệu của con tôi'' xóa đồng thời server và Agent; \texttt{docs/PRIVACY.md} nêu mục đích -- thời hạn -- người xem cho từng trường. \\
@@ -29,5 +70,5 @@ Luật An ninh mạng 2018 (Điều 29) & Bảo vệ trẻ em trên không gian 
 \hline
 Bộ luật Hình sự (Điều 159) & Xâm phạm bí mật thư tín, điện thoại hoặc hình thức trao đổi thông tin riêng tư khác. & Không có chế độ ẩn; Agent tự dừng nếu không hiển thị được biểu tượng; tài liệu nêu rõ chỉ dùng cho con dưới 16 tuổi, cấm theo dõi người trưởng thành (\texttt{docs/THREATMODEL.md}). \\
 \hline
-\end{tabularx}
-\end{table}
+\end{longtable}
+}

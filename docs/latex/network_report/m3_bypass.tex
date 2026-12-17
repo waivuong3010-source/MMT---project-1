@@ -1,31 +1,39 @@
 \chapter{M3 -- Phân tích Đường vòng (Bypass)}
 
-\section{Tổng hợp các kỹ thuật vượt rào (Tối thiểu 7 kỹ thuật)}
-\begin{table}[H]
-\centering
-\caption{Kết quả thử nghiệm thực tế các kỹ thuật vượt rào}
-\label{tab:m3_bypass}
-\scriptsize
-\begin{tabularx}{\textwidth}{|c|l|X|X|X|}
+\section{Tổng hợp các kỹ thuật vượt rào (7 kỹ thuật)}
+Trên cơ sở thực nghiệm trực tiếp bằng tệp \texttt{verify\_m3\_m6.py} (lưu tại \texttt{figures/\allowbreak m3\_m6\_\allowbreak results.json}), bản bắt gói Wireshark M1 và kiểm thử vận hành thực tế trên Windows 11, Bảng~\ref{tab:m3_bypass} tổng hợp 7 kỹ thuật vượt rào phổ biến cùng kết quả thực tế và hướng xử lý tương ứng.
+
+{\linespread{1.15}\selectfont\scriptsize
+\begin{longtable}{|c|p{2.3cm}|p{3.6cm}|p{4.3cm}|p{4.3cm}|}
+\caption{Kết quả thử nghiệm thực tế 7 kỹ thuật vượt rào}
+\label{tab:m3_bypass} \\
 \hline
-\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả} & \textbf{Kết quả thử nghiệm} & \textbf{Đối phó / Giới hạn} \\
+\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả} & \textbf{Kết quả thử nghiệm thực tế} & \textbf{Đối phó / Giới hạn chấp nhận} \\
 \hline
-1 & Đổi DNS thủ công & TODO & TODO & TODO \\
+\endfirsthead
 \hline
-2 & DNS-over-HTTPS (DoH) \cite{rfc8484} & TODO & TODO & TODO \\
+\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả} & \textbf{Kết quả thử nghiệm thực tế} & \textbf{Đối phó / Giới hạn chấp nhận} \\
 \hline
-3 & DNS-over-TLS (DoT) & TODO & TODO & TODO \\
+\endhead
+1 & Đổi DNS thủ công & Trẻ tự vào Network Settings hoặc \texttt{netsh} đổi DNS máy từ \texttt{127.0.0.1} sang \texttt{8.8.8.8} / \texttt{1.1.1.1}. & Với tài khoản chuẩn (non-Admin), Windows UAC từ chối quyền sửa card mạng; ACL khóa ghi \texttt{C:\textbackslash ProgramData\textbackslash OGK-Agent} (\texttt{Permission denied}). Nếu có quyền Admin thì đổi được DNS. & Phân quyền tài khoản trẻ là Standard User; giữ cấu hình tại \texttt{ProgramData} khóa ACL. \emph{Giới hạn:} chưa cài rule WFP khóa outbound \texttt{53/UDP} nếu trẻ có quyền Admin. \\
 \hline
-4 & VPN / Proxy công cộng & TODO & TODO & TODO \\
+2 & DNS-over-HTTPS (DoH) \cite{rfc8484} & Trình duyệt bọc truy vấn DNS trong HTTPS (:443) gửi tới \texttt{dns.google}, \texttt{cloudflare-dns.com}... & Trả \texttt{NXDOMAIN} trong $0.73$\,ms (M1) và $5/5$ tên miền DoH test (\texttt{use-application-dns.net}, \texttt{mask.icloud.com}, \texttt{dns.google}, \texttt{cloudflare-dns.com}, \texttt{dns.quad9.net}) đều bị chặn. & Danh sách \texttt{DOH\_CANARY\_DOMAINS} (3) + \texttt{DOH\_ENDPOINT\_DOMAINS} (8) + nhãn \texttt{doh\_bypass}. \emph{Giới hạn:} nếu trình duyệt hardcode IP máy chủ DoH (\texttt{1.1.1.1:443}) thì DNS Proxy không chặn được gói HTTPS. \\
 \hline
-5 & Truy cập bằng địa chỉ IP & TODO & TODO & TODO \\
+3 & DNS-over-TLS (DoT) \cite{rfc7858} & Kết nối trực tiếp tới máy chủ DNS hỗ trợ TLS qua cổng \texttt{853/TCP}. & Thử nghiệm \texttt{socket.\allowbreak create\_connection(("8.8.8.8", 853))} trên máy thật \textbf{kết nối thành công}. & Windows 10/11 mặc định không tự bật DoT nếu không cấu hình Encrypted DNS. \emph{Giới hạn:} Agent chỉ nghe \texttt{53/UDP}, chưa cài quy tắc Windows Firewall/WFP chặn outbound \texttt{853/TCP}. \\
 \hline
-6 & Safe Mode / Khởi động từ USB & TODO & TODO & TODO \\
+4 & VPN / Proxy công cộng & Cài phần mềm VPN hoặc bật tiện ích proxy tạo đường hầm mã hóa bỏ qua DNS cục bộ. & Kiểm thử \texttt{AppController} bằng tệp đổi tên \texttt{notepad\_renamed.exe} có cùng SHA-256 với \texttt{vpn\_client.exe}: \textbf{bị chặn (\texttt{blocked=True})}. & Chặn ứng dụng VPN bằng \texttt{SHA-256} (đổi tên \texttt{.exe} vẫn bắt được) và chặn tên miền VPN trong \texttt{custom\_blocked\_domains}. \emph{Giới hạn:} VPN/proxy mới chưa có hash trong policy vẫn hoạt động được. \\
 \hline
-7 & Tài khoản Windows khác / Kill tiến trình & TODO & TODO & TODO \\
+5 & Truy cập bằng địa chỉ IP & Mở thẳng \texttt{https://104.26.7.19} thay vì gõ tên miền để né phân giải DNS. & Thử nghiệm \texttt{TCP 104.26.7.19:443} \textbf{kết nối thành công}, đi qua hoàn toàn bước tra cứu DNS. & \emph{Chấp nhận giới hạn} cố hữu của lớp DNS Proxy (nhưng phần lớn trang web dùng CDN/SNI hiện đại sẽ lỗi chứng chỉ hoặc trả HTTP 403 khi truy cập thẳng bằng IP). \\
 \hline
-\end{tabularx}
-\end{table}
+6 & Safe Mode / Khởi động từ USB & Khởi động Windows vào Safe Mode (không nạp service ngoài) hoặc boot Live USB. & Ở Safe Mode dịch vụ thứ ba không chạy; boot từ USB bỏ qua hoàn toàn ổ Windows. & Thuộc lớp bảo vệ phần cứng/hệ điều hành: khuyến nghị phụ huynh đặt mật khẩu BIOS/UEFI, tắt USB boot và bật BitLocker; nằm ngoài phạm vi kiểm soát tầng ứng dụng. \\
+\hline
+7 & Tài khoản Windows khác / Kill tiến trình & Đổi sang tài khoản Windows phụ hoặc mở Task Manager kill \texttt{service.py} / \texttt{tray\_ui.py}. & Non-Admin ghi vào \texttt{ProgramData} bị chặn (\texttt{Errno 13}); Service chạy \texttt{LocalSystem} có SCM Recovery tự khởi động lại sau $5$\,s. Kill \texttt{tray\_ui.py} làm Service dừng theo F5. & ACL bảo vệ DB + SCM \texttt{restart/5000}. Riêng việc tắt Tray UI làm Service dừng là \emph{lựa chọn thiết kế chủ ý (F5)} để chống chạy ngầm lén lút; phụ huynh phát hiện ngay khi thiết bị chuyển trạng thái \emph{Ngoại tuyến} trên Dashboard. \\
+\hline
+\end{longtable}
+}
 
 \section{Phân tích chi tiết từng kỹ thuật}
-\todo{Mô tả chi tiết cách thử nghiệm, ảnh/log chứng minh và biện pháp đối phó hoặc lý do chấp nhận rủi ro cho từng kỹ thuật.}
+\begin{itemize}
+    \item \textbf{Nhóm đường vòng tầng DNS (Kỹ thuật 1, 2, 3, 5):} Hệ thống \texttt{OGK-Agent} xử lý triệt để bước phân giải tên miền thông qua DNS Proxy tại \texttt{127.0.0.1:53}. Thực nghiệm M1 và M3 cho thấy mọi tên miền bị chặn, tên miền con, \texttt{DOH\_CANARY\_DOMAINS} (\texttt{use-application-dns.net}, \texttt{mask.icloud.com}) và \texttt{DOH\_ENDPOINT\_DOMAINS} đều bị chặn tức thì ($<1$\,ms) với mã \texttt{NXDOMAIN}. Tuy nhiên, vì chạy ở tầng DNS mà không chèn driver WFP vào nhân Windows, kỹ thuật DoT (\texttt{853/TCP}), DoH sử dụng IP cứng (\texttt{1.1.1.1:443}) và kết nối IP trực tiếp vẫn mở được kết nối TCP. Đây là đánh đổi có chủ đích ở M2 và được định hướng bổ sung bằng rule \texttt{netsh advfirewall} / WFP trong phiên bản nâng cao.
+    \item \textbf{Nhóm đường vòng tầng Tiến trình \& Hệ thống (Kỹ thuật 4, 6, 7):} Thực nghiệm \texttt{verify\_m3\_m6.py} xác nhận khi đổi tên \texttt{vpn\_client.exe} thành \texttt{notepad\_renamed.exe}, hàm kiểm tra \texttt{PolicyEnforcer.\allowbreak is\_app\_blocked} vẫn đối chiếu chính xác qua mã băm \textbf{SHA-256} (\texttt{bfb8d13ab994a939...}) và kích hoạt chặn. Với thư mục dữ liệu \texttt{C:\textbackslash ProgramData\textbackslash OGK-Agent}, kiểm thử ghi thử từ tài khoản thường nhận ngay lỗi \texttt{[Errno 13] Permission denied}, chứng minh bộ lọc ACL (\texttt{SYSTEM} và \texttt{Administrators}) bảo vệ toàn vẹn DB và cấu hình thiết bị. Các kịch bản can thiệp phần cứng/boot ngoài OS (Safe Mode, Live USB) được ghi nhận rõ là giới hạn cố hữu của phần mềm giám sát ở mức ứng dụng.
+\end{itemize}

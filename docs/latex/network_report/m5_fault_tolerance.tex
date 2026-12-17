@@ -1,10 +1,40 @@
 \chapter{M5 -- Khả năng Chịu lỗi}
 
+Bảng~\ref{tab:m5_fault_tolerance} tổng hợp 3 kịch bản kiểm thử khả năng chịu lỗi được thực nghiệm trên hệ thống thật và đối chiếu với bộ kiểm thử tích hợp tự động (\texttt{tests/integration/}).
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp 3 kịch bản kiểm thử khả năng chịu lỗi (M5)}
+\label{tab:m5_fault_tolerance}
+\scriptsize
+\begin{tabularx}{\textwidth}{|p{2.6cm}|X|X|p{2.5cm}|}
+\hline
+\textbf{Kịch bản} & \textbf{Hành vi mong đợi} & \textbf{Hành vi thực tế quan sát được} & \textbf{Thời gian phục hồi} \\
+\hline
+1. Mất kết nối mạng & Agent không crash; tiếp tục thực thi luật từ \texttt{policy\_cache} cục bộ, đệm sự kiện kèm \texttt{idempotency\_key} vào SQLite và đồng bộ bù không trùng lặp khi có mạng lại. & Kiểm chứng qua kịch bản tích hợp 4 và chế độ offline: mọi truy vấn chặn vẫn trả \texttt{NXDOMAIN}; sự kiện lưu ở \texttt{event\_queue} (\texttt{sent=0}); khi nối mạng lại server trả \texttt{duplicates} chống đếm trùng. & WebSocket tự nối lại mỗi $\sim 5$\,s; đồng bộ bù lô sự kiện ở nhịp heartbeat kế tiếp ($\le 60$\,s). \\
+\hline
+2. \texttt{OGK-Server} ngừng hoạt động & Agent giữ nguyên phiên làm việc, tiếp tục chặn DNS/app và đếm thời gian; khi Server bật lại tự kết nối lại và xả sạch hàng đợi sự kiện. & Thử nghiệm thực tế tắt \texttt{run\_server.py} bằng \texttt{Ctrl+C}: truy vấn \texttt{roblox.com} (\texttt{17:21:49}) vẫn bị chặn \texttt{NXDOMAIN}; \texttt{Pending Events} tăng lên \texttt{5}. Khi bật lại \texttt{run\_server.py}, toàn bộ sự kiện đệm tự đẩy lên Server (\texttt{sent=1}). & $\approx 5$\,s cho WebSocket và $\le 60$\,s (1 chu kỳ heartbeat) cho xả hàng đợi sự kiện. \\
+\hline
+3. Tiến trình Agent bị kết thúc & (a) Nếu Windows Service bị kill, SCM tự khởi động lại. (b) Nếu Tray UI bị đóng/ẩn, Service tự dừng theo yêu cầu chống lạm dụng F5. & (a) Cài đặt SCM Recovery \texttt{restart/5000} khởi động lại Service \texttt{LocalSystem}; non-Admin bị chặn \texttt{Access Denied}. (b) Thử nghiệm thực tế nhấn \texttt{Ctrl+C} ở \texttt{tray\_ui.py}: thoát sau $\le 0.25$\,s, gửi \texttt{icon\_visible=False} và \texttt{service.py} tự dừng ngay. & Service SCM: $\approx 5$\,s.\\Tray UI $\rightarrow$ Service (F5): tức thì ($<1$\,s) hoặc tối đa 45\,s watchdog. \\
+\hline
+\end{tabularx}
+\end{table}
+
 \section{Kịch bản 1: Mất kết nối mạng}
-\todo{Trình bày hành vi mong đợi, hành vi thực tế (áp policy cache, đệm sự kiện kèm \texttt{idempotency\_key}) và thời gian phục hồi khi có mạng lại.}
+\begin{itemize}
+    \item \textbf{Hành vi mong đợi:} Khi máy trẻ mất Internet hoặc Wi-Fi gián đoạn, \texttt{OGK-Agent} phải áp dụng liên tục bản chính sách mới nhất đã lưu trong \texttt{policy\_cache} (SQLite), giữ bộ đếm thời gian đơn điệu, đệm mọi sự kiện phát sinh vào \texttt{event\_queue} với mã khóa duy nhất \texttt{idempotency\_key} (UUIDv4) và tuân thủ cấu hình hết hạn ngoại tuyến (\texttt{offline\_grace\_days} kết hợp \texttt{fail-open} hoặc \texttt{fail-closed}).
+    \item \textbf{Hành vi thực tế \& Thời gian phục hồi:} Thử nghiệm cho thấy khi mất kết nối, nhánh \texttt{sync\_once()} bắt ngoại lệ mạng nhẹ nhàng, đặt cờ \texttt{ipc\_state.online = False} để Tray UI và bộ đếm vẫn chạy bình thường. Trong trường hợp gói tin đến máy chủ thượng nguồn \texttt{8.8.8.8} cũng gián đoạn, các tên miền bị chặn vẫn trả \texttt{NXDOMAIN} ngay tại chỗ, còn truy vấn chuyển tiếp trả \texttt{SERVFAIL} sạch sẽ không gây treo luồng. Khi có mạng lại, luồng WebSocket tự thử nối lại sau mỗi chu kỳ chờ ngắn ($\sim 5$\,s) và các sự kiện đệm được gửi theo lô tối đa 500 bản ghi tại nhịp \texttt{POST /heartbeat} + \texttt{POST /events} kế tiếp ($\le 60$\,s), bảo đảm chống ghi trùng ở phía Server (\texttt{duplicates}).
+\end{itemize}
 
 \section{Kịch bản 2: Máy chủ OGK-Server ngừng hoạt động}
-\todo{Trình bày hành vi mong đợi, hành vi thực tế và thời gian phục hồi.}
+\begin{itemize}
+    \item \textbf{Hành vi mong đợi:} Khi \texttt{OGK-Server} bảo trì hoặc gặp sự cố sập tiến trình, Agent không được phép dừng dịch vụ hay mất dữ liệu sự kiện của trẻ; ngay khi Server hoạt động trở lại, Agent tự phục hồi kết nối đồng bộ.
+    \item \textbf{Hành vi thực tế \& Thời gian phục hồi:} Trong thực nghiệm trực tiếp trên máy lab, sau khi nhấn \texttt{Ctrl+C} dừng tiến trình Uvicorn trên cổng 8443, kiểm tra \texttt{Resolve-DnsName -Name roblox.com -Server 127.0.0.1} lúc \texttt{17:21:49} vẫn bị Agent chặn tức thì với \texttt{DNS\_ERROR\_RCODE\_NAME\_ERROR (NXDOMAIN)}. Lệnh \texttt{service.py --status} ghi nhận \texttt{Pending Events = 5} nằm an toàn trong \texttt{agent/data/agent.db}. Sau khi khởi động lại \texttt{python run\_server.py}, không cần thao tác lại trên Agent, luồng đồng bộ tự kết nối lại trong chu kỳ nhịp tim ($\le 60$\,s), đẩy toàn bộ sự kiện chờ (bản ghi \texttt{blocked\_domain roblox.com} lúc \texttt{10:21:49 UTC} chuyển sang \texttt{sent = 1}) và nhận lại WebSocket bình thường.
+\end{itemize}
 
 \section{Kịch bản 3: Tiến trình Agent bị kết thúc}
-\todo{Trình bày hành vi mong đợi (SCM Service Recovery tự khởi động lại, kiểm tra Tray UI) và thời gian phục hồi thực tế.}
+Hệ thống phân tách rõ hai trường hợp kết thúc tiến trình để vừa bảo vệ tính sẵn sàng vừa giữ vững nguyên tắc minh bạch chống theo dõi lén \textbf{F5}:
+\begin{itemize}
+    \item \textbf{Trường hợp A -- Kết thúc dịch vụ \texttt{OGKAgent} (Windows Service):} Khi cài đặt theo \texttt{agent/README\_SERVICE.md}, dịch vụ chạy dưới tài khoản đặc quyền \texttt{LocalSystem} và cấu hình qua Service Control Manager bằng lệnh \texttt{sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000}. Tài khoản trẻ (không có quyền \texttt{Administrators}) không đủ quyền \texttt{taskkill} tiến trình hệ thống; nếu tiến trình bị dừng đột ngột, SCM tự động khởi động lại sau \textbf{5 giây}.
+    \item \textbf{Trường hợp B -- Kết thúc hoặc ẩn \texttt{tray\_ui.py} (Biểu tượng khay hệ thống):} Theo đúng thiết kế chống lạm dụng \textbf{F5}, Agent tuyệt đối không được phép chạy ngầm khi trẻ không nhìn thấy biểu tượng minh bạch. Thử nghiệm thực tế khi nhấn \texttt{Ctrl+C} (gửi \texttt{SIGINT}) ở \texttt{tray\_ui.py}, vòng lặp sự kiện thoát sạch trong $\le 0.25$\,s qua hàm \texttt{run\_detached()}, đặt \texttt{icon\_visible = False} gửi sang cổng IPC \texttt{52111}, làm \texttt{service.py} chủ động dừng hoạt động ngay lập tức (hoặc sau tối đa \texttt{TRAY\_WATCHDOG\_TIMEOUT\_SEC = 45.0}\,s nếu tiến trình Tray bị kill cứng bằng \texttt{SIGKILL}).
+\end{itemize}

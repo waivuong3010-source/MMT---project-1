@@ -806,6 +806,12 @@ class OGKTrayApp:
         self._icon = pystray.Icon("OGK-Agent", image, "OGK — Đồng hành cùng em dùng máy an toàn", menu)
 
         def setup(icon: Any) -> None:
+            if self._stop_event.is_set():
+                try:
+                    icon.stop()
+                except Exception:
+                    pass
+                return
             icon.visible = True
             self.icon_visible = True
             self.send_heartbeat_once()
@@ -828,11 +834,24 @@ class OGKTrayApp:
             signal.signal(signal.SIGINT, _handle_sigint)
 
         try:
-            self._icon.run(setup=setup)
+            if sys.platform == "win32" and hasattr(self._icon, "run_detached"):
+                # Chạy Win32 GetMessage trên luồng riêng để luồng chính nhận Ctrl+C tức thì
+                self._icon.run_detached(setup=setup)
+                while not self._stop_event.wait(0.25):
+                    pass
+            else:
+                self._icon.run(setup=setup)
+        except KeyboardInterrupt:
+            pass
         finally:
             if is_main_thread and prev_sigint is not None:
                 signal.signal(signal.SIGINT, prev_sigint)
             self._stop_event.set()
+            if self._icon is not None:
+                try:
+                    self._icon.stop()
+                except Exception:
+                    pass
             self.icon_visible = False
             self.send_heartbeat_once()
 

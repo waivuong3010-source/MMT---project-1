@@ -1,4 +1,37 @@
 \chapter{M6 -- Đồng bộ Thời gian}
 
 \section{Cơ chế chống lệch và chống chỉnh đồng hồ}
-\todo{Mô tả cơ chế sử dụng đồng hồ đơn điệu (\texttt{monotonic clock}), đối chiếu thời gian \texttt{OGK-Server} mỗi nhịp tim 60 giây, ngưỡng cảnh báo và bằng chứng thử nghiệm lùi đồng hồ 3 giờ (F1).}
+Nếu bộ đếm thời gian sử dụng máy tính dựa trực tiếp vào đồng hồ hệ thống (\texttt{time.time()} hoặc \texttt{datetime.now()}), trẻ có thể lùi đồng hồ Windows xuống vài giờ để qua mặt hạn mức ngày hoặc thoát khung giờ lịch tuần $7\times 48$. Nhằm triệt tiêu lỗ hổng này (yêu cầu F1 \& M6), \texttt{ScreenTimeTracker} (\texttt{agent/src/screen\_time.py}) kết hợp đồng thời hai lớp bảo vệ:
+
+\begin{enumerate}
+    \item \textbf{Đếm thời gian sử dụng bằng đồng hồ đơn điệu (\texttt{time.monotonic()}):} Mỗi chu kỳ \texttt{tick()}, khoảng thời gian mới chỉ được tính theo hiệu $\Delta t = \max(0,\, t_{\text{mono, hiện tại}} - t_{\text{mono, trước}})$ từ đồng hồ đơn điệu của hệ điều hành (không phụ thuộc chỉnh giờ Windows). Thời lượng chỉ cộng dồn vào \texttt{used\_seconds\_today} khi màn hình không khóa (\texttt{is\_windows\_session\_locked() == False}) và thời gian không thao tác chuột/bàn phím từ hàm Win32 \texttt{GetLastInputInfo} không vượt quá ngưỡng \texttt{IDLE\_THRESHOLD\_SEC = 300.0}\,s (5 phút). Toàn bộ mốc cảnh báo 10/5/1 phút và khoảng ân hạn \texttt{GRACE\_PERIOD\_SEC = 60.0}\,s đều dùng chung đồng hồ đơn điệu này.
+    \item \textbf{Đối chiếu thời gian thực với \texttt{OGK-Server} mỗi nhịp tim 60 giây:} Trong mỗi lần gửi \texttt{POST /heartbeat}, Agent đính kèm dấu thời gian cục bộ \texttt{agent\_utc\_ts}. Phía Server (\texttt{server/app/routers/events.py}) lấy giờ chuẩn máy chủ \texttt{server\_utc\_ts}, tính độ lệch \texttt{skew = round(agent\_utc\_ts - server\_ts)} và bật cờ \texttt{clock\_skew\_warning = (abs(skew) > 120)} (ngưỡng \texttt{clock\_skew\_warn\_sec = 120}\,s trong \texttt{server/app/config.py}). Ở phía Agent, hàm \texttt{sync\_server\_time(server\_utc\_ts)} lưu độ bù \texttt{\_clock\_offset\_sec = server\_utc\_ts - local\_ts}; khi kiểm tra điều kiện khung giờ trong lịch tuần $7\times 48$, Agent sử dụng \texttt{\_effective\_local\_dt()} = giờ địa phương đã cộng độ bù \texttt{\_clock\_offset\_sec} nên việc chỉnh giờ Windows cũng không thể vượt qua lịch tuần. Khi $|\text{skew}| > \texttt{CLOCK\_SKEW\_THRESHOLD\_SEC (120.0\,s)}$, Agent bật cờ \texttt{clock\_tampered = True}, ghi nhận vào \texttt{local\_audit\_logs} (\texttt{Hệ thống (M6)}) và hiển thị thông báo minh bạch tới người dùng qua Tray UI.
+\end{enumerate}
+
+\section{Bằng chứng thực nghiệm lùi đồng hồ 3 giờ}
+Để kiểm chứng an toàn mà không làm sai lệch chứng chỉ TLS của hệ điều hành thật, tập lệnh \texttt{agent/scripts/verify\_m3\_m6.py} (\texttt{figures/m3\_m6\_results.json}) mô phỏng kịch bản người dùng lùi đồng hồ cục bộ đi đúng \textbf{3 giờ ($-10\,800$\,s)} kết hợp gửi nhịp tim thực tế qua HTTPS tới \texttt{OGK-Server} đang chạy ở cổng 8443. Kết quả ghi nhận được như trong Bảng~\ref{tab:m6_clock_tamper}:
+
+\begin{table}[H]
+\centering
+\caption{Kết quả kiểm chứng kịch bản lùi đồng hồ 3 giờ (M6)}
+\label{tab:m6_clock_tamper}
+\scriptsize
+\begin{tabularx}{\textwidth}{|l|c|X|}
+\hline
+\textbf{Chỉ tiêu kiểm chứng} & \textbf{Giá trị đo được} & \textbf{Ý nghĩa kỹ thuật} \\
+\hline
+Thời lượng tích lũy trước khi lùi giờ & \texttt{600.0\,s} & Sau 10 phút sử dụng máy thực tế theo \texttt{monotonic clock}. \\
+\hline
+Thời lượng sau khi lùi $-3$\,h và dùng thêm 60\,s & \texttt{660.0\,s} & \textbf{Không bị trừ lùi hay đặt lại về 0}; cộng đúng 60\,s thực. \\
+\hline
+Cờ phát hiện phía Agent (\texttt{clock\_tampered}) & \texttt{True} & Phát hiện ngay độ lệch vượt ngưỡng \texttt{CLOCK\_SKEW\_THRESHOLD\_SEC = 120.0\,s}. \\
+\hline
+Phản hồi \texttt{POST /heartbeat} khi lùi $-3$\,h & \texttt{skew = -10800\,s} & Server bật \texttt{clock\_skew\_warning = True} (HTTP 200 OK). \\
+\hline
+Phản hồi \texttt{POST /heartbeat} khi khôi phục giờ & \texttt{skew = 0\,s} & Server trả \texttt{clock\_skew\_warning = False}; trạng thái trở về bình thường. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\paragraph{Kết luận mục M6:}
+Cơ chế kết hợp \texttt{time.monotonic()} ở máy trẻ và đối chiếu \texttt{server\_utc\_ts} mỗi 60 giây với ngưỡng cảnh báo $\pm 120$ giây bảo đảm bộ đếm thời lượng sử dụng vẫn chính xác trong giới hạn sai số $\le \pm 30$\,s/giờ và lịch $7\times 48$ luôn bám đúng giờ chuẩn máy chủ ngay cả khi đồng hồ Windows bị chỉnh lùi 3 giờ.

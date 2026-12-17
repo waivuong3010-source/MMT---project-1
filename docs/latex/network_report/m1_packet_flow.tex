@@ -1,7 +1,85 @@
 \chapter{M1 -- Sơ đồ Luồng Gói tin}
 
 \section{Đường đi gói tin khi trẻ mở trang bị chặn}
-\todo{Vẽ sơ đồ đường đi đầy đủ: Trình duyệt $\rightarrow$ stub resolver (Windows DNS Client) $\rightarrow$ DNS Proxy của \texttt{OGK-Agent} (\texttt{127.0.0.1:53}) $\rightarrow$ tra cứu danh sách 6 nhóm / whitelist NT6 $\rightarrow$ phản hồi \cite{rfc1035}.}
+Khi trẻ nhập địa chỉ một trang web trên trình duyệt hoặc chạy công cụ phân giải tên miền (ví dụ \texttt{Resolve-DnsName}, \texttt{nslookup}), gói tin truy vấn DNS chuẩn \cite{rfc1035} được chuyển qua Windows Stub Resolver (\texttt{Dnscache}) tới dịch vụ \textbf{DNS Proxy cục bộ} của \texttt{OGK-Agent} lắng nghe tại \texttt{127.0.0.1:53/UDP} (\texttt{agent/src/dns\_proxy.py}).
 
-\section{Minh họa bằng ảnh chụp Wireshark / tcpdump}
-\todo{Chèn ảnh chụp gói tin truy vấn DNS và phản hồi chặn tại \texttt{figures/} bằng lệnh \texttt{\textbackslash insertfigure}.}
+Pipeline xử lý trong \texttt{DNSProxyEngine.handle\_query} thực hiện tuần tự 5 bước kiểm tra quyết định trả lời trực tiếp tại chỗ hay chuyển tiếp ra máy chủ DNS thượng nguồn (\texttt{8.8.8.8:53}):
+
+\begin{enumerate}
+    \item \textbf{Đối phó DoH Canary:} Nếu tên miền thuộc tập \texttt{DOH\_CANARY\_DOMAINS} (\texttt{use-application-dns.net}, \texttt{mask.icloud.com}, \texttt{mask-h2.icloud.com}), Agent trả ngay \texttt{NXDOMAIN} để vô hiệu hóa tính năng tự bật DoH của trình duyệt mà không làm nhiễu nhật ký của trẻ.
+    \item \textbf{Chặn điểm cuối DoH công khai:} Nếu tên miền trùng hoặc là tên miền con của \texttt{DOH\_ENDPOINT\_DOMAINS} (\texttt{dns.google}, \texttt{cloudflare-dns.com}, \texttt{dns.quad9.net}, v.v.), Agent ghi sự kiện \texttt{blocked\_domain}, đẩy giải thích NT4 sang Tray UI và trả \texttt{NXDOMAIN}.
+    \item \textbf{Bảo vệ danh sách miễn chặn vĩnh viễn NT6:} Kiểm tra \texttt{is\_domain\_whitelisted} (gồm \texttt{111.gov.vn}, \texttt{tongdai111.vn}, \texttt{chinhphu.vn}, \texttt{moet.gov.vn} và các mục NT6 trong policy). Nếu khớp, chuyển tiếp ngay tới \texttt{8.8.8.8:53} bất kể các luật khác.
+    \item \textbf{Kiểm tra chính sách chặn (domain + subdomain):} Nếu không nằm trong danh sách ngoại lệ \texttt{allowed\_domains} mà khớp \texttt{custom\_blocked\_domains} hoặc tập 110 tên miền thuộc 5 nhóm chặn mặc định lứa tuổi 6--11 (\texttt{category\_blocked\_domains}, dùng hàm \texttt{\_domain\_matches} bắt cả mọi subdomain), Agent ghi sự kiện \texttt{blocked\_domain} (chỉ lưu tên miền cấp hai theo NT2), gửi thông báo giải thích lý do và người đặt luật sang Tray UI (NT4), rồi trả về ngay gói tin DNS có mã \texttt{RCODE = 3 (NXDOMAIN)} mà không đẩy truy vấn ra Internet.
+    \item \textbf{Cưỡng chế SafeSearch hoặc chuyển tiếp chuẩn:} Nếu \texttt{safesearch\_enforced = true} và tên miền thuộc \texttt{SAFESEARCH\_CNAME\_MAP} (\texttt{www.google.com} $\rightarrow$ \texttt{forcesafesearch.google.com}, \texttt{www.bing.com} $\rightarrow$ \texttt{strict.bing.com}, \texttt{www.youtube.com} $\rightarrow$ \texttt{restrictmoderate.youtube.com}), Agent trả bản ghi \texttt{CNAME} (\texttt{TTL = 300}). Các tên miền hợp lệ còn lại được chuyển tiếp tới \texttt{8.8.8.8:53} (trả \texttt{SERVFAIL} nếu mất kết nối thượng nguồn).
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+{\linespread{1.05}\selectfont
+\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=3pt, draw=central_blue, thick, fill=docs_lightgray, text width=5.5cm, minimum height=1.05cm, inner sep=5pt, align=center, font=\scriptsize},
+    dec/.style={rectangle, rounded corners=3pt, draw=docs_darkblue, thick, fill=blue!6, text width=5.5cm, minimum height=1.05cm, inner sep=5pt, align=center, font=\scriptsize},
+    outblk/.style={rectangle, rounded corners=3pt, draw=danger_red, thick, fill=danger_red!10, text width=4.6cm, minimum height=1.0cm, inner sep=5pt, align=center, font=\scriptsize},
+    outok/.style={rectangle, rounded corners=3pt, draw=success_green, thick, fill=success_green!10, text width=4.9cm, minimum height=1.0cm, inner sep=5pt, align=center, font=\scriptsize},
+    arr/.style={->, >=stealth, thick}
+]
+\node[box] (browser) at (0, 0) {\textbf{Trình duyệt / Stub Resolver}\\Truy vấn \texttt{A/AAAA} $\rightarrow$ \texttt{127.0.0.1:53}};
+\node[dec] (doh) at (0, -2.1) {\textbf{1. DoH Canary / Endpoint?}\\\texttt{use-application-dns.net}, \texttt{dns.google}};
+\node[dec] (nt6) at (0, -4.2) {\textbf{2. Whitelist NT6 / Ngoại lệ?}\\\texttt{111.gov.vn}, \texttt{tongdai111.vn}, \texttt{moet.gov.vn}};
+\node[dec] (blk) at (0, -6.3) {\textbf{3. Thuộc danh sách chặn?}\\Nhóm tuổi 6--11 / Tùy chỉnh (+ subdomain)};
+\node[dec] (ss) at (0, -8.4) {\textbf{4. SafeSearch được bật?}\\\texttt{www.google.com}, \texttt{bing.com}, \texttt{youtube}};
+\node[outok] (fwd) at (0, -10.5) {\textbf{5. Chuyển tiếp Upstream (\texttt{8.8.8.8:53})}\\Trả bản ghi IP thật + ghi \texttt{domain\_query}};
+
+\node[outblk] (r_doh) at (7.3, -2.1) {\textbf{Trả \texttt{NXDOMAIN} (\texttt{RCODE=3})}\\Vô hiệu hóa DoH tại chỗ};
+\node[outok] (r_nt6) at (7.3, -4.2) {\textbf{Ưu tiên đi thẳng \texttt{8.8.8.8:53}}\\Không thể bị chặn bởi policy};
+\node[outblk] (r_blk) at (7.3, -6.3) {\textbf{Trả \texttt{NXDOMAIN} ($<1$\,ms)}\\Ghi \texttt{blocked\_domain} + Báo Tray UI (NT4)};
+\node[outok] (r_ss) at (7.3, -8.4) {\textbf{Trả \texttt{CNAME} (\texttt{TTL=300})}\\Ví dụ: \texttt{forcesafesearch.google.com}};
+
+\draw[arr] (browser) -- (doh);
+\draw[arr] (doh) -- node[left, xshift=-2pt, font=\scriptsize] {Không} (nt6);
+\draw[arr] (doh) -- node[above, yshift=1pt, font=\scriptsize] {Có} (r_doh);
+\draw[arr] (nt6) -- node[left, xshift=-2pt, font=\scriptsize] {Không} (blk);
+\draw[arr] (nt6) -- node[above, yshift=1pt, font=\scriptsize] {Có} (r_nt6);
+\draw[arr] (blk) -- node[left, xshift=-2pt, font=\scriptsize] {Không} (ss);
+\draw[arr] (blk) -- node[above, yshift=1pt, font=\scriptsize] {Có} (r_blk);
+\draw[arr] (ss) -- node[left, xshift=-2pt, font=\scriptsize] {Không} (fwd);
+\draw[arr] (ss) -- node[above, yshift=1pt, font=\scriptsize] {Có} (r_ss);
+\end{tikzpicture}
+}
+\caption{Sơ đồ luồng xử lý gói tin DNS bên trong \texttt{OGK-Agent} (\texttt{127.0.0.1:53})}
+\label{fig:m1_packet_flow_diagram}
+\end{figure}
+
+\paragraph{Lỗi Winsock thực tế phát hiện qua Wireshark và cách khắc phục:}
+Trong lần đo thử nghiệm đầu tiên trên Windows 11, khi một ứng dụng client đóng cổng UDP sớm trước khi gói phản hồi từ \texttt{8.8.8.8} quay về, hệ điều hành gửi gói \texttt{ICMP Destination unreachable (Port unreachable)} tới \texttt{127.0.0.1:53}. Theo mặc định của Windows Winsock, hàm \texttt{recvfrom()} kế tiếp phát sinh \texttt{ConnectionResetError (WinError 10054)} khiến vòng lặp lắng nghe UDP thoát âm thầm. Nhóm đã khắc phục triệt để trong \texttt{dns\_proxy.py} bằng cách tắt \texttt{SIO\_UDP\_CONNRESET (0x9800000C)} qua \texttt{WSAIoctl} và bỏ qua \texttt{WinError 10054} trong vòng lặp \texttt{\_serve\_loop}, giúp các truy vấn sau gói \texttt{ICMP} (như gói 727 $\rightarrow$ 728 trong bản bắt mẫu) vẫn được phục vụ bình thường.
+
+\section{Minh họa bằng ảnh chụp Wireshark}
+Dữ liệu gói tin thật được thu trực tiếp trên giao diện loopback \texttt{\textbackslash Device\textbackslash NPF\_Loopback} bằng Wireshark 5.0.0 / Npcap 1.89 (\texttt{figures/m1\_dns\_capture.pcapng}) khi \texttt{OGK-Agent} chạy ở cổng chuẩn \texttt{127.0.0.1:53} với bộ lọc hiển thị \texttt{dns}. Bảng~\ref{tab:m1_capture_summary} tổng hợp 6 trường hợp tiêu biểu trích xuất trực tiếp từ tệp \texttt{.pcapng}:
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp gói tin DNS đo được từ \texttt{m1\_dns\_capture.pcapng} (các khung 713--730)}
+\label{tab:m1_capture_summary}
+\scriptsize
+\begin{tabularx}{\textwidth}{|c|l|l|c|X|}
+\hline
+\textbf{Cặp khung} & \textbf{Tên miền truy vấn} & \textbf{Nhóm thử nghiệm} & \textbf{Thời gian} & \textbf{Phản hồi từ \texttt{127.0.0.1:53}} \\
+\hline
+713 $\rightarrow$ 714 & \texttt{roblox.com} & Chặn (Nhóm Games) & 0.91\,ms & \texttt{RCODE=3 (NXDOMAIN)} tại chỗ, không ra ngoài \\
+\hline
+715 $\rightarrow$ 716 & \texttt{restricted-sim-01.test} & Chặn (Mô phỏng RFC 6761) & 0.76\,ms & \texttt{RCODE=3 (NXDOMAIN)} tại chỗ, an toàn lab \\
+\hline
+717 $\rightarrow$ 718 & \texttt{dns.google} & Chặn vượt rào DoH & 0.73\,ms & \texttt{RCODE=3 (NXDOMAIN)} tại chỗ \\
+\hline
+719 $\rightarrow$ 720 & \texttt{www.google.com} & Cưỡng chế SafeSearch & 0.86\,ms & \texttt{RCODE=0}, \texttt{CNAME forcesafesearch.google.com} \\
+\hline
+721 $\rightarrow$ 723 & \texttt{tongdai111.vn} & Whitelist NT6 (Khẩn cấp) & 138.6\,ms & Chuyển tiếp \texttt{8.8.8.8}, trả \texttt{A 103.194.188.32} \\
+\hline
+724 $\rightarrow$ 728 & \texttt{olm.vn} & Cho phép (Giáo dục) & 73.4\,ms & Chuyển tiếp \texttt{8.8.8.8}, trả \texttt{A 104.26.7.19} (+2 IP) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\insertfigure[0.95\textwidth]{figures/m1_wireshark_block.png}{Ảnh chụp Wireshark gói tin chặn \texttt{roblox.com} (khung 714: \texttt{Reply code: No such name (3)}, độ trễ $914.5\,\mu\text{s}$)}{m1_wireshark_block}
+
+\insertfigure[0.95\textwidth]{figures/m1_wireshark_safesearch.png}{Ảnh chụp Wireshark cưỡng chế SafeSearch cho \texttt{www.google.com} (khung 720: \texttt{CNAME forcesafesearch.google.com}, độ trễ $863.2\,\mu\text{s}$)}{m1_wireshark_safesearch}

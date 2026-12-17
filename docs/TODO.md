@@ -5,47 +5,47 @@
 ## Tóm tắt Phân công & Đánh giá Đóng góp
 | Thành viên | Họ và tên | Vai trò chính | Phụ trách chính | % Đóng góp (Chốt tuần 6) |
 | :--- | :--- | :--- | :--- | :---: |
-| **Thành viên 1 (Leader)** | `TODO: Điền tên` | Agent Core & Hệ thống/Mạng | `/agent/src/*` (trừ `tray_ui.py`), Phụ lục M1–M6 (`BaoCaoKyThuatMang.pdf`) | `...%` |
-| **Thành viên 2** | `TODO: Điền tên` | Backend Server & Bảo mật | `/server/*`, `THREATMODEL.md`, `PRIVACY.md`, Seed 200+ & 60 domain | `...%` |
-| **Thành viên 3** | `TODO: Điền tên` | Tray UI, Dashboard & QA | `/agent/src/tray_ui.py`, `/dashboard/*`, `/tests/*`, `README.md`, `video.mp4` | `...%` |
+| **Thành viên 1 (Leader)** | Vương Thành Phát (`25122034`) | Agent Core & Hệ thống/Mạng | `/agent/src/*` (trừ `tray_ui.py`), Phụ lục M1–M6 (`BaoCaoKyThuatMang.pdf`) | `...%` |
+| **Thành viên 2** | Ngô Hoàng Bảo Thạch (`25122040`) | Backend Server & Bảo mật | `/server/*`, `THREATMODEL.md`, `PRIVACY.md`, Seed 200+ & 60 domain | `...%` |
+| **Thành viên 3** | Nguyễn Xuân Hoàng (`25122021`) | Tray UI, Dashboard & QA | `/agent/src/tray_ui.py`, `/dashboard/*`, `/tests/*`, `README.md`, `video.mp4` | `...%` |
 
 ---
 
 ## Phần 1 — Thành viên 1 (Leader): Agent Core, Windows Service & Kỹ thuật Mạng
 
 ### Nền tảng Windows Service & Kết nối Server
-- [ ] Thiết lập Git repo, quy ước nhánh (`main`, `feat/...`) và review PR chéo; chốt [TECH_CONTRACT.md](TECH_CONTRACT.md).
-- [ ] Sinh Root CA tự ký cho môi trường lab và chia sẻ chứng chỉ công khai để cấu hình TLS 1.2+ & **certificate pinning** trong `sync_client.py`.
-- [ ] Hiện thực `service.py`: chạy dưới quyền `LocalSystem` bằng `pywin32`, cấu hình Service Recovery Options (tự khởi động lại qua SCM).
-- [ ] Hiện thực `local_store.py`: lưu cache chính sách + hàng đợi sự kiện bằng SQLite trong `C:\ProgramData\OGK-Agent`, thiết lập ACL chỉ `SYSTEM` và `Administrators` được ghi.
-- [ ] Hiện thực luồng `Enrollment` (mã 8 ký tự + device fingerprint) và `Heartbeat` 60 giây trong `sync_client.py`.
-- [ ] Thiết lập kênh IPC cục bộ (`Named Pipe` hoặc `127.0.0.1` + token cục bộ) giữa Service (`SYSTEM`) và `tray_ui.py` (User).
-- [ ] Kiểm tra điều kiện chống lạm dụng: nếu `Tray UI` không thể hiển thị biểu tượng khay hệ thống thì Service tự dừng.
+- [x] Thiết lập Git repo, quy ước nhánh (`main`, `feat/...`) và review PR chéo; chốt [TECH_CONTRACT.md](TECH_CONTRACT.md).
+- [x] Sinh Root CA tự ký cho môi trường lab và chia sẻ chứng chỉ công khai để cấu hình TLS 1.2+ & **certificate pinning** trong `sync_client.py`.
+- [x] Hiện thực `service.py`: chạy dưới quyền `LocalSystem` bằng `pywin32`, cấu hình Service Recovery Options (tự khởi động lại qua SCM).
+- [x] Hiện thực `local_store.py`: lưu cache chính sách + hàng đợi sự kiện bằng SQLite trong `C:\ProgramData\OGK-Agent`, thiết lập ACL chỉ `SYSTEM` và `Administrators` được ghi.
+- [x] Hiện thực luồng `Enrollment` (mã 8 ký tự + device fingerprint) và `Heartbeat` 60 giây trong `sync_client.py`.
+- [x] Thiết lập kênh IPC cục bộ (`Named Pipe` hoặc `127.0.0.1` + token cục bộ) giữa Service (`SYSTEM`) và `tray_ui.py` (User).
+- [x] Kiểm tra điều kiện chống lạm dụng: nếu `Tray UI` không thể hiển thị biểu tượng khay hệ thống thì Service tự dừng.
 
 ### Thực thi Chính sách (DNS, App, Screen-time & Offline)
-- [ ] Hiện thực `policy_enforcer.py`: xác minh phiên bản và chữ ký HMAC của policy từ Server; từ chối nếu policy bị sửa đổi.
-- [ ] Hiện thực `dns_proxy.py` tại `127.0.0.1:53`:
-  - [ ] Chặn tên miền và toàn bộ tên miền con theo 6 nhóm phân loại (mặc định cho nhóm 6–11 tuổi).
-  - [ ] Cưỡng chế SafeSearch bằng bản ghi DNS (`forcesafesearch`).
-  - [ ] Bảo vệ danh sách miễn chặn vĩnh viễn NT6 (cổng trường học, Tổng đài 111, dịch vụ cứu hộ khẩn cấp).
-  - [ ] Đối phó DoH (chặn danh sách điểm cuối DoH phổ biến, trả `NXDOMAIN` cho tên miền canary) & xử lý đổi DNS thủ công (NÊN CÓ).
-- [ ] Hiện thực `app_controller.py`: kiểm soát danh sách app cho phép/chặn theo tên tiến trình **kèm SHA-256** (đổi tên `.exe` vẫn bắt được); kill tiến trình và gửi thông báo giải thích lý do sang Tray UI (NT4).
-- [ ] Hiện thực `screen_time.py`:
-  - [ ] Đếm thời gian sử dụng thực (bỏ qua khi máy khóa hoặc idle > 5 phút; sai số ≤ ±30 giây/giờ).
-  - [ ] Áp dụng hạn mức ngày (ngày thường/cuối tuần) & lịch tuần `7×48` (khóa trong 5 giây ngoài khung giờ, vẫn cho phép cuộc gọi khẩn cấp OS).
-  - [ ] Cảnh báo trước 10, 5, 1 phút + khoảng ân hạn 60 giây.
-  - [ ] Chống chỉnh đồng hồ hệ thống bằng **monotonic clock** + đối chiếu giờ server mỗi heartbeat (M6).
-- [ ] Hiện thực WebSocket client nhận lệnh khẩn (`< 5s`: khóa ngay, mở khóa, cộng 15 phút, xóa cache cục bộ).
-- [ ] Hiện thực chế độ ngoại tuyến: áp chính sách cache, đệm sự kiện, đồng bộ theo lô có `idempotency_key`; chốt & cài đặt hành vi hết hạn (`fail-open` hoặc `fail-closed` sau N ngày).
+- [x] Hiện thực `policy_enforcer.py`: xác minh phiên bản và chữ ký HMAC của policy từ Server; từ chối nếu policy bị sửa đổi.
+- [x] Hiện thực `dns_proxy.py` tại `127.0.0.1:53`:
+  - [x] Chặn tên miền và toàn bộ tên miền con theo 6 nhóm phân loại (mặc định cho nhóm 6–11 tuổi).
+  - [x] Cưỡng chế SafeSearch bằng bản ghi DNS (`forcesafesearch`).
+  - [x] Bảo vệ danh sách miễn chặn vĩnh viễn NT6 (cổng trường học, Tổng đài 111, dịch vụ cứu hộ khẩn cấp).
+  - [x] Đối phó DoH (chặn danh sách điểm cuối DoH phổ biến, trả `NXDOMAIN` cho tên miền canary) & xử lý đổi DNS thủ công (NÊN CÓ).
+- [x] Hiện thực `app_controller.py`: kiểm soát danh sách app cho phép/chặn theo tên tiến trình **kèm SHA-256** (đổi tên `.exe` vẫn bắt được); kill tiến trình và gửi thông báo giải thích lý do sang Tray UI (NT4).
+- [x] Hiện thực `screen_time.py`:
+  - [x] Đếm thời gian sử dụng thực (bỏ qua khi máy khóa hoặc idle > 5 phút; sai số ≤ ±30 giây/giờ).
+  - [x] Áp dụng hạn mức ngày (ngày thường/cuối tuần) & lịch tuần `7×48` (khóa trong 5 giây ngoài khung giờ, vẫn cho phép cuộc gọi khẩn cấp OS).
+  - [x] Cảnh báo trước 10, 5, 1 phút + khoảng ân hạn 60 giây.
+  - [x] Chống chỉnh đồng hồ hệ thống bằng **monotonic clock** + đối chiếu giờ server mỗi heartbeat (M6).
+- [x] Hiện thực WebSocket client nhận lệnh khẩn (`< 5s`: khóa ngay, mở khóa, cộng 15 phút, xóa cache cục bộ).
+- [x] Hiện thực chế độ ngoại tuyến: áp chính sách cache, đệm sự kiện, đồng bộ theo lô có `idempotency_key`; chốt & cài đặt hành vi hết hạn (`fail-open` hoặc `fail-closed` sau N ngày).
 
 ### Thực nghiệm M1–M6 & Báo cáo Kỹ thuật Mạng
-- [ ] **M1:** Vẽ sơ đồ luồng gói tin khi mở trang bị chặn + chụp ảnh Wireshark/tcpdump truy vấn & phản hồi.
-- [ ] **M2:** Lập bảng so sánh 4 phương án chặn (`hosts`, `DNS proxy cục bộ`, `proxy HTTP(S)`, `WFP`) theo 5 tiêu chí và giải thích lý do chọn.
-- [ ] **M3:** Thực nghiệm & ghi kết quả tối thiểu 7 kỹ thuật vượt rào (đổi DNS, DoH, DoT, VPN/proxy, truy cập IP, Safe Mode, boot USB, tài khoản Windows khác, kill process).
-- [ ] **M4:** Đo hiệu năng tối thiểu **30 mẫu/phép đo** (CPU/RAM rảnh & cao điểm; độ trễ DNS p50/p95 có và không có agent; độ trễ áp dụng policy từ dashboard).
-- [ ] **M5:** Kiểm thử 3 kịch bản chịu lỗi (mất mạng, server ngừng, agent bị kill) và ghi nhận thời gian phục hồi.
-- [ ] **M6:** Tài liệu hóa cơ chế đồng bộ thời gian & ngưỡng cảnh báo lệch đồng hồ.
-- [ ] Xuất `docs/BaoCaoKyThuatMang.pdf` từ LaTeX (`docs/latex/network_report/main.tex`, đối chiếu [NETWORK_REPORT_NOTES.md](NETWORK_REPORT_NOTES.md)) và viết phần Agent trong báo cáo chính (`docs/latex/main_report/main.tex`).
+- [x] **M1:** Vẽ sơ đồ luồng gói tin khi mở trang bị chặn + chụp ảnh Wireshark/tcpdump truy vấn & phản hồi.
+- [x] **M2:** Lập bảng so sánh 4 phương án chặn (`hosts`, `DNS proxy cục bộ`, `proxy HTTP(S)`, `WFP`) theo 5 tiêu chí và giải thích lý do chọn.
+- [x] **M3:** Thực nghiệm & ghi kết quả tối thiểu 7 kỹ thuật vượt rào (đổi DNS, DoH, DoT, VPN/proxy, truy cập IP, Safe Mode, boot USB, tài khoản Windows khác, kill process).
+- [x] **M4:** Đo hiệu năng tối thiểu **30 mẫu/phép đo** (CPU/RAM rảnh & cao điểm; độ trễ DNS p50/p95 có và không có agent; độ trễ áp dụng policy từ dashboard).
+- [x] **M5:** Kiểm thử 3 kịch bản chịu lỗi (mất mạng, server ngừng, agent bị kill) và ghi nhận thời gian phục hồi.
+- [x] **M6:** Tài liệu hóa cơ chế đồng bộ thời gian & ngưỡng cảnh báo lệch đồng hồ.
+- [x] Xuất `docs/BaoCaoKyThuatMang.pdf` từ LaTeX (`docs/latex/network_report/main.tex`, đối chiếu [NETWORK_REPORT_NOTES.md](NETWORK_REPORT_NOTES.md)) và viết phần Agent trong báo cáo chính (`docs/latex/main_report/main.tex`).
 
 ---
 

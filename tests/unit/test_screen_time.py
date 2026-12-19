@@ -133,3 +133,80 @@ def test_external_idle_and_offline_lock_and_reset_for_wipe(tracker_env) -> None:
     status, _ = tracker.tick()
     assert status.should_lock is False
     assert status.used_seconds == pytest.approx(0.0)
+
+
+def test_independent_app_group_budgets_study_unlimited_and_games_45min(tmp_path: Path) -> None:
+    store = LocalStore(tmp_path / "groups.db")
+    enforcer = PolicyEnforcer(store, SECRET)
+    pol = {
+        "policy_id": "pol_groups",
+        "policy_version": 1,
+        "daily_quota_weekday_min": 90,
+        "daily_quota_weekend_min": 120,
+        "schedule_matrix_7x48": [[1] * 48 for _ in range(7)],
+        "app_group_budgets": [
+            {
+                "group_id": "study",
+                "label": "Học tập",
+                "daily_limit_min": None,
+                "exempt_from_daily_quota": True,
+                "apps": [{"name": "scratch.exe", "sha256": ""}],
+            },
+            {
+                "group_id": "games",
+                "label": "Trò chơi",
+                "daily_limit_min": 45,
+                "exempt_from_daily_quota": False,
+                "apps": [{"name": "game.exe", "sha256": ""}],
+            },
+        ],
+    }
+    pol["signature_hmac"] = compute_policy_hmac(pol, SECRET)
+    assert enforcer.apply_policy(pol) is True
+
+    clock = FakeClock()
+    tracker = ScreenTimeTracker(
+        store,
+        enforcer,
+        clock_fn=clock.get_mono,
+        wall_clock_fn=clock.get_wall,
+        idle_fn=lambda: 0.0,
+    )
+    tracker.tick(active_app_group="study")
+
+    # Học 100 phút liên tục: bộ đếm Học tập = 6000s, miễn trừ hạn mức ngày chung (không khóa máy), Trò chơi = 0s
+    clock.mono += 100 * 60.0
+    status, _ = tracker.tick(active_app_group="study")
+    assert status.should_lock is False
+    assert status.used_seconds == pytest.approx(0.0)
+    assert tracker.get_group_usage_seconds() == {"study": 6000}
+    assert tracker.exhausted_app_groups() == {}
+
+    # Chuyển sang chơi game 40 phút -> còn 5 phút, phát cảnh báo mốc 10 & 5 của nhóm Trò chơi
+    clock.mono += 40 * 60.0
+    status, _ = tracker.tick(active_app_group="games")
+    assert tracker.get_group_usage_seconds() == {"study": 6000, "games": 2400}
+    assert status.used_seconds == pytest.approx(2400.0)
+    gw = tracker.pop_group_warnings()
+    assert [w["threshold_min"] for w in gw] == [10, 5]
+    assert tracker.exhausted_app_groups() == {}
+
+    # Chơi thêm 5 phút (đủ 45 phút) -> nhóm Trò chơi cạn ngân sách, nhóm Học tập vẫn không giới hạn
+    clock.mono += 5 * 60.0
+    status, _ = tracker.tick(active_app_group="games")
+    exhausted = tracker.exhausted_app_groups()
+    assert set(exhausted.keys()) == {"games"}
+    assert exhausted["games"]["used_minutes"] == 45
+    assert exhausted["games"]["limit_minutes"] == 45
+    assert status.should_lock is False  # Tổng 45p < 90p nên chỉ chặn nhóm Trò chơi, không khóa cả máy
+
+    # Tải lại từ LocalStore phải giữ nguyên 2 bộ đếm độc lập
+    reloaded = ScreenTimeTracker(
+        store,
+        enforcer,
+        clock_fn=clock.get_mono,
+        wall_clock_fn=clock.get_wall,
+        idle_fn=lambda: 0.0,
+    )
+    assert reloaded.get_group_usage_seconds() == {"study": 6000, "games": 2700}
+    store.close()

@@ -1,11 +1,11 @@
 \chapter{Kiểm thử, Đánh giá \& Kết luận}
 
 \section{Kết quả Kiểm thử Tự động}
-Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \texttt{pytest}, gồm \textbf{89 unit test} (vượt xa ngưỡng tối thiểu 15) và \textbf{12 kịch bản kiểm thử tích hợp} (vượt yêu cầu tối thiểu 5). Lệnh \texttt{pytest tests/ -v} sau lần hoàn thiện cuối cùng chạy tổng cộng \textbf{101 test}, đạt \textbf{101/101 (100\%, 0 lỗi, 0 skip)}:
+Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \texttt{pytest}, gồm \textbf{99 unit test} (vượt xa ngưỡng tối thiểu 15) và \textbf{13 kịch bản kiểm thử tích hợp} (vượt yêu cầu tối thiểu 5). Lệnh \texttt{pytest tests/ -v} sau lần hoàn thiện cuối cùng chạy tổng cộng \textbf{112 test}, đạt \textbf{112/112 (100\%, 0 lỗi, 0 skip)}:
 
 {\linespread{1.15}\selectfont\scriptsize
 \begin{longtable}{|p{4.8cm}|p{7.3cm}|p{1.2cm}|p{2.0cm}|}
-\caption{Tổng hợp kết quả chạy bộ kiểm thử tự động OGK (101/101 test)}
+\caption{Tổng hợp kết quả chạy bộ kiểm thử tự động OGK (112/112 test)}
 \label{tab:test_summary} \\
 \hline
 \textbf{Nhóm kiểm thử} & \textbf{Phạm vi kiểm chứng chính} & \textbf{Số test} & \textbf{Trạng thái} \\
@@ -17,27 +17,29 @@ Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \t
 \endhead
 \texttt{tests/unit/\allowbreak test\_tray\_ui.py} & Thông báo NT1, nội dung cấp 1, cảnh báo 10/5/1p + ân hạn 60s, giải thích chặn NT4, heartbeat chống lạm dụng F5, yêu cầu NT3, gỡ hợp pháp, chống trùng lặp thông báo & 9 & Đạt (9/9) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_dashboard.py} & CSRF token, RBAC \& chống IDOR, ma trận lịch $7\times 48$, parse SHA-256 \& bảo toàn NT6, render 6 template responsive, xuất CSV & 5 & Đạt (5/5) \\
+\texttt{tests/unit/\allowbreak test\_dashboard.py} & CSRF token, RBAC \& chống IDOR, ma trận lịch $7\times 48$, parse SHA-256 \& bảo toàn NT6, cấu hình ngân sách nhóm ứng dụng \& khóa DNS, render 7 template responsive, xuất CSV & 6 & Đạt (6/6) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_core\_contracts.py} & Đếm screen-time loại trừ khóa/idle $>5$p, monotonic clock M6, chữ ký HMAC policy, chặn app SHA-256 đổi tên, lọc DNS/subdomain/SafeSearch/NT6, lược đồ F3, xóa sau 90 ngày & 7 & Đạt (7/7) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_dns\_proxy.py} & Lọc DNS/subdomain, SafeSearch CNAME, chặn DoH canary/endpoint, bảo vệ NT6, chuyển tiếp UDP cục bộ và chống chết socket bởi \texttt{WinError 10054} & 5 & Đạt (5/5) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_app\_controller.py} & Chặn ứng dụng đổi tên theo SHA-256 và theo dõi thời lượng ứng dụng đang mở (\texttt{ForegroundAppTracker}) & 2 & Đạt (2/2) \\
+\texttt{tests/unit/\allowbreak test\_app\_controller.py} & Chặn ứng dụng đổi tên theo SHA-256, chặn riêng nhóm ứng dụng đã hết ngân sách (giữ nguyên nhóm Học tập) và theo dõi thời lượng foreground & 3 & Đạt (3/3) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_local\_store.py}, \texttt{test\_policy\_enforcer.py}, \texttt{test\_screen\_time.py} & CRUD SQLite WAL, chống trùng \texttt{idempotency\_key}, chống hạ cấp version policy, tính quota \& lịch $7\times 48$, monotonic clock & 16 & Đạt (16/16) \\
+\texttt{tests/unit/\allowbreak test\_local\_store.py}, \texttt{test\_policy\_enforcer.py}, \texttt{test\_screen\_time.py} & CRUD SQLite WAL, chống trùng \texttt{idempotency\_key}, chống hạ cấp version policy, hai bộ đếm độc lập theo nhóm ứng dụng, lịch $7\times 48$, monotonic clock & 18 & Đạt (18/18) \\
+\hline
+\texttt{tests/unit/\allowbreak test\_network\_guard.py} & Phân tích card mạng \texttt{netsh}, sao lưu/khóa DNS \texttt{127.0.0.1}, khôi phục khi đổi sang \texttt{8.8.8.8} hoặc card mới kết nối muộn, kiểm tra ABI cấu trúc WFP (\texttt{fwpuclnt.dll}), tích hợp Audit/Tray UI & 5 & Đạt (5/5) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_service\_ipc.py}, \texttt{test\_sync\_client.py} & Xác thực IPC token, watchdog F5 Tray UI, đồng bộ chính sách/refresh 401, TLS certificate pinning thật qua HTTPS, chế độ \texttt{fail-closed} & 9 & Đạt (9/9) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_server\_security.py} & Argon2id, AES-GCM, HMAC server--agent, rút gọn tên miền cấp 2 (NT2), seed 234 mục/6 nhóm, bộ 60 tên miền (chặn 30/30, 0 dương tính giả), khóa 15p/rate limit, CSRF/IDOR/CSP/CSV injection & 23 & Đạt (23/23) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_server\_review\_fixes.py} & Hồi quy sau rà soát: CSRF non-ASCII, JSON hỏng, chống dò tài khoản, heartbeat NaN, sự kiện \texttt{ts} hỏng, duyệt chặn nhầm & 13 & Đạt (13/13) \\
+\texttt{tests/unit/\allowbreak test\_server\_review\_fixes.py} & Hồi quy sau rà soát: CSRF non-ASCII, JSON hỏng, chống dò tài khoản, heartbeat NaN, sự kiện \texttt{ts} hỏng, duyệt chặn nhầm, tương thích policy cũ F1/F2 & 14 & Đạt (14/14) \\
 \hline
 \texttt{tests/integration/\allowbreak test\_ogk\_integration.py} & 5 kịch bản: Enrollment \& thu hồi; Heartbeat + Policy sync ($<60$s); WebSocket lệnh khẩn ($<5$s); Offline cache + idempotency; Xóa dữ liệu toàn phần & 5 & Đạt (5/5) \\
 \hline
-\texttt{tests/integration/\allowbreak test\_server\_agent\_e2e.py} & 7 kịch bản Agent thật (\texttt{SyncClient}) $\leftrightarrow$ Server thật: ghép đôi/HMAC/thu hồi; đổi policy $<60$s; WebSocket $<5$s; idempotency; xóa toàn phần; ``Xin thêm giờ''; Dashboard HTML + CSRF & 7 & Đạt (7/7) \\
+\texttt{tests/integration/\allowbreak test\_server\_agent\_e2e.py} & 8 kịch bản Agent thật (\texttt{SyncClient}) $\leftrightarrow$ Server thật: ghép đôi/HMAC/thu hồi; đổi policy $<60$s; WebSocket $<5$s; idempotency; xóa toàn phần; ``Xin thêm giờ''; Dashboard HTML + CSRF; đồng bộ ngân sách nhóm ứng dụng \& cờ khóa DNS & 8 & Đạt (8/8) \\
 \hline
-\textbf{Tổng cộng} & \textbf{Toàn bộ 14 tệp kiểm thử tự động trong \texttt{tests/}} & \textbf{101} & \textbf{Đạt 100\%} \\
+\textbf{Tổng cộng} & \textbf{Toàn bộ 15 tệp kiểm thử tự động trong \texttt{tests/}} & \textbf{112} & \textbf{Đạt 100\%} \\
 \hline
 \end{longtable}
 }
@@ -68,13 +70,13 @@ Thành viên 3\newline Nguyễn Xuân Hoàng -- 25122021 & Tray UI, Dashboard re
 \end{table}
 
 \section{Kết luận \& Hướng phát triển}
-Hệ thống OGK đã hiện thực đầy đủ triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ \textbf{101 test tự động} (\texttt{pytest tests/ -v}) đạt \textbf{100\%}, trong đó có 12 kịch bản tích hợp chạy qua HTTPS/WebSocket thật.
+Hệ thống OGK đã hiện thực đầy đủ triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ \textbf{112 test tự động} (\texttt{pytest tests/ -v}) đạt \textbf{100\%}, trong đó có 13 kịch bản tích hợp chạy qua HTTPS/WebSocket thật.
 
 Các thực nghiệm thực tế M1--M6 trên Windows 11 xác nhận DNS Proxy xử lý chặn tại chỗ trong \textbf{0.661\,ms} ($p_{50}$), không làm tăng độ trễ duyệt web ($p_{50} = 32.73$\,ms so với $34.29$\,ms trực tiếp), tiêu thụ tài nguyên nhẹ (\textbf{0.073\% CPU} và \textbf{56.60\,MB RAM} lúc rảnh), chịu lỗi tốt khi mất Server và chống chỉnh đồng hồ lùi 3 giờ thành công.
 
 \textbf{Hạn chế ghi nhận \& Hướng phát triển:}
 \begin{enumerate}
-    \item Vì DNS Proxy chạy ở User-mode/Service không cài driver nhân Windows, kết nối DoT cổng \texttt{853/TCP}, DoH hardcode IP và truy cập IP trực tiếp vẫn vượt qua tầng DNS (M3). Hướng nâng cấp là bổ sung quy tắc Windows Filtering Platform (WFP) / tường lửa chặn outbound \texttt{853/TCP} và \texttt{53/UDP} trừ tiến trình Service.
+    \item Mặc dù lớp \texttt{NetworkDnsGuard} (\texttt{AdapterDnsGuard} + bộ lọc WFP động \texttt{fwpuclnt.dll}) đã khóa DNS card mạng về \texttt{127.0.0.1} và chặn outbound cổng \texttt{53/UDP+TCP} lẫn DoT \texttt{853/TCP} của tiến trình khác khi Service chạy dưới \texttt{LocalSystem}, kết nối DoH hardcode IP (\texttt{1.1.1.1:443}) hoặc truy cập thẳng bằng địa chỉ IP qua cổng \texttt{443} vẫn vượt qua tầng DNS. Hướng nâng cấp là bổ sung callout driver WFP hoặc quy tắc lọc SNI/IP danh sách điểm cuối DoH ở tầng kết nối.
     \item Khóa ký chính sách HMAC đối xứng cần lưu trên máy trẻ (được bảo vệ bằng ACL \texttt{ProgramData}); phiên bản tương lai có thể chuyển sang chữ ký bất đối xứng \textbf{Ed25519} để Agent chỉ giữ khóa công khai.
     \item Bổ sung triển khai Server trên máy chủ chuyên dụng (PostgreSQL + Redis cho rate limit và WebSocket hub đa tiến trình).
 \end{enumerate}

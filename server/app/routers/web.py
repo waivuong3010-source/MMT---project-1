@@ -17,12 +17,13 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import Child
+from app.models import Child, RewardTask, User
 from app.routers.audit import CHILD_VISIBLE_PREFIXES, audit_query
-from app.routers.auth import set_pre_csrf_cookie
+from app.routers.auth import disable_user_totp, enable_user_totp, set_pre_csrf_cookie, setup_user_totp
 from app.routers.commands import send_command
 from app.routers.enroll import create_child_profile, create_enroll_code, revoke_device, serialize_child
 from app.routers.reports import decide_request, report_to_csv, wipe_child
+from app.routers.rewards import create_reward_task, decide_reward_task, submit_reward_task
 from app.security import (
     AuthContext,
     get_owned_child,
@@ -33,13 +34,18 @@ from app.security import (
     require_csrf,
 )
 from app.services import (
+    audit,
     build_report,
+    child_display_name,
     get_or_create_policy,
+    notify_policy_sync,
     publish_policy,
     serialize_audit,
-    child_display_name,
     serialize_device,
+    serialize_reward_task,
+    set_parent_pause,
     signed_policy_document,
+    verify_audit_chain,
 )
 from dashboard.app_adapter import DashboardRenderer, parse_policy_form
 
@@ -123,6 +129,9 @@ def _parent_context(db: Session, auth: AuthContext, child_id: str | None) -> dic
         "pending_requests_count": 0,
         "report": build_report(db, "__none__"),
         "audit_logs": [],
+        "audit_chain_status": {"valid": True, "checked": 0, "legacy_unhashed": 0, "reason": "Chưa có dữ liệu."},
+        "reward_tasks": [],
+        "totp_enabled": bool(auth.user.totp_enabled),
     }
     if selected_row is None:
         return ctx
@@ -146,6 +155,16 @@ def _parent_context(db: Session, auth: AuthContext, child_id: str | None) -> dic
             "report": report,
             "audit_logs": [
                 serialize_audit(a) for a in db.scalars(audit_query(db, auth.user, selected_row.id, 50))
+            ],
+            "audit_chain_status": verify_audit_chain(db),
+            "reward_tasks": [
+                serialize_reward_task(t)
+                for t in db.scalars(
+                    select(RewardTask)
+                    .where(RewardTask.child_id == selected_row.id)
+                    .order_by(RewardTask.created_at.desc())
+                    .limit(100)
+                ).all()
             ],
         }
     )
@@ -204,7 +223,21 @@ def _page(template: str, tab: str):
 router.add_api_route("/dashboard", _page("parent_dashboard.html", "overview"), methods=["GET"])
 router.add_api_route("/dashboard/policy", _page("policy.html", "policy"), methods=["GET"])
 router.add_api_route("/dashboard/requests", _page("requests.html", "requests"), methods=["GET"])
+router.add_api_route("/dashboard/rewards", _page("rewards.html", "rewards"), methods=["GET"])
 router.add_api_route("/dashboard/reports", _page("reports.html", "reports"), methods=["GET"])
+
+
+@router.get("/dashboard/security")
+def security_page(
+    request: Request,
+    auth: AuthContext | None = Depends(optional_auth),
+    db: Session = Depends(get_db),
+):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    ctx = _parent_context(db, auth, None)
+    ctx["active_tab"] = "security"
+    return _render(request, "security.html", ctx)
 
 
 @router.get("/dashboard/reports/export.csv")
@@ -255,6 +288,15 @@ def child_view(
         "child": serialize_child(db, child),
         "report": report,
         "audit_logs": logs,
+        "reward_tasks": [
+            serialize_reward_task(t)
+            for t in db.scalars(
+                select(RewardTask)
+                .where(RewardTask.child_id == child.id)
+                .order_by(RewardTask.created_at.desc())
+                .limit(50)
+            ).all()
+        ],
     }
     db.commit()
     return _render(request, "child_view.html", ctx)
@@ -333,9 +375,12 @@ async def web_policy(request: Request, auth: AuthContext = Depends(require_csrf)
         parsed = parse_policy_form(flat, current)
         changes = {k: parsed[k] for k in (
             "age_group", "daily_quota_weekday_min", "daily_quota_weekend_min", "schedule_matrix_7x48",
-            "blocked_apps", "blocked_categories", "custom_blocked_domains", "safesearch_enforced",
+            "blocked_apps", "allowed_apps", "app_group_budgets", "blocked_categories",
+            "custom_blocked_domains", "allowed_domains", "blocked_url_paths",
+            "safesearch_enforced", "lock_manual_dns", "eye_break_enabled",
             "offline_grace_days", "offline_fallback")}
         doc = publish_policy(db, child=child, changes=changes, actor=auth.user, request=request)
+        await notify_policy_sync(child)
     except ValueError as exc:
         db.rollback()
         return _redirect(f"/dashboard/policy?child_id={child.id}", f"Lỗi dữ liệu: {exc}", "danger")
@@ -378,6 +423,154 @@ async def web_wipe(child_id: str, request: Request, auth: AuthContext = Depends(
     return _redirect(f"/dashboard/reports?child_id={child.id}",
                      f"Đã xóa {res['deleted']['events']} sự kiện trên server và gửi lệnh WIPE_LOCAL_DATA "
                      f"tới {res['agents_notified']} thiết bị.")
+
+
+@router.post("/dashboard/children/{child_id}/pause")
+async def web_pause(child_id: str, request: Request, auth: AuthContext = Depends(require_csrf),
+                    db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    if auth.role not in ("parent", "admin"):
+        return _redirect("/dashboard", "Không đủ quyền.", "danger")
+    child = get_owned_child(db, auth.user, child_id)
+    form = await request.form()
+    mode = str(form.get("mode", "pause"))
+    if mode == "resume":
+        set_parent_pause(db, child=child, minutes=None, actor=auth.user, request=request)
+        await notify_policy_sync(child)
+        return _redirect(f"/dashboard?child_id={child.id}", "Đã tắt chế độ tạm nghỉ và bật lại kiểm soát.", "info")
+    set_parent_pause(db, child=child, minutes=120, actor=auth.user, request=request)
+    await notify_policy_sync(child)
+    return _redirect(f"/dashboard?child_id={child.id}", "Đã bật chế độ tạm nghỉ của phụ huynh trong 2 giờ (đã ghi Audit Log).")
+
+
+@router.post("/dashboard/rewards")
+async def web_create_reward(request: Request, auth: AuthContext = Depends(require_csrf),
+                            db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    form = await request.form()
+    child = get_owned_child(db, auth.user, str(form.get("child_id", "")))
+    try:
+        mins = int(form.get("reward_minutes", 15))
+        create_reward_task(db, auth.user, child, str(form.get("title", "")), mins, request)
+    except (ValueError, HTTPException) as exc:
+        db.rollback()
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        return _redirect(f"/dashboard/rewards?child_id={child.id}", f"Lỗi: {detail}", "danger")
+    return _redirect(f"/dashboard/rewards?child_id={child.id}", "Đã giao nhiệm vụ thưởng giờ cho con.")
+
+
+@router.post("/dashboard/rewards/{task_id}/decide")
+async def web_decide_reward(task_id: str, request: Request, auth: AuthContext = Depends(require_csrf),
+                            db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        return _redirect("/dashboard/rewards", "Không tìm thấy nhiệm vụ.", "danger")
+    form = await request.form()
+    decision = str(form.get("decision", ""))
+    if decision not in ("approved", "rejected"):
+        return _redirect(f"/dashboard/rewards?child_id={task.child_id}", "Quyết định không hợp lệ.", "danger")
+    try:
+        res = await decide_reward_task(db, auth.user, task, decision, str(form.get("note", ""))[:300], request)
+    except HTTPException as exc:
+        db.rollback()
+        return _redirect(f"/dashboard/rewards?child_id={task.child_id}", f"Lỗi: {exc.detail}", "danger")
+    msg = (
+        f"Đã duyệt nhiệm vụ và cộng +{res['reward_minutes']} phút thưởng hôm nay!"
+        if decision == "approved"
+        else "Đã từ chối nhiệm vụ."
+    )
+    return _redirect(f"/dashboard/rewards?child_id={task.child_id}", msg)
+
+
+@router.post("/dashboard/rewards/{task_id}/delete")
+async def web_delete_reward(task_id: str, request: Request, auth: AuthContext = Depends(require_csrf),
+                            db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        return _redirect("/dashboard/rewards", "Không tìm thấy nhiệm vụ.", "danger")
+    get_owned_child(db, auth.user, task.child_id)
+    cid = task.child_id
+    if task.status == "approved":
+        return _redirect(f"/dashboard/rewards?child_id={cid}", "Không thể xóa nhiệm vụ đã duyệt.", "warning")
+    db.delete(task)
+    audit(db, request=request, actor=auth.user, action="reward_task_deleted",
+          target_type="reward_task", target_id=task_id, child_id=cid)
+    db.commit()
+    return _redirect(f"/dashboard/rewards?child_id={cid}", "Đã xóa nhiệm vụ.", "info")
+
+
+@router.post("/child-view/rewards/{task_id}/submit")
+async def web_child_submit_reward(task_id: str, request: Request, auth: AuthContext = Depends(require_csrf),
+                                  db: Session = Depends(get_db)):
+    task = db.get(RewardTask, task_id)
+    if task is None:
+        return _redirect("/child-view", "Không tìm thấy nhiệm vụ.", "danger")
+    get_owned_child(db, auth.user, task.child_id)
+    form = await request.form()
+    try:
+        submit_reward_task(db, task=task, note=str(form.get("note", ""))[:300],
+                           actor=auth.user, actor_label=None, request=request)
+    except HTTPException as exc:
+        db.rollback()
+        return _redirect("/child-view", f"Không thể gửi: {exc.detail}", "warning")
+    return _redirect("/child-view", "Đã báo Ba/Mẹ là em hoàn thành nhiệm vụ! Chờ Ba/Mẹ duyệt nhé.")
+
+
+@router.post("/dashboard/security/totp/setup")
+async def web_totp_setup(request: Request, auth: AuthContext = Depends(require_csrf),
+                         db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    user = db.get(User, auth.user.id)
+    assert user is not None
+    info = setup_user_totp(db, user, request)
+    ctx = _parent_context(db, auth, None)
+    ctx.update({
+        "active_tab": "security",
+        "totp_setup_secret": info["secret"],
+        "totp_setup_uri": info["otpauth_uri"],
+        "flash_message": "Đã sinh khóa TOTP. Nhập mã 6 số từ ứng dụng Authenticator để kích hoạt.",
+        "flash_level": "info",
+    })
+    return _html(RENDERER.render("security.html", ctx))
+
+
+@router.post("/dashboard/security/totp/enable")
+async def web_totp_enable(request: Request, auth: AuthContext = Depends(require_csrf),
+                          db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    form = await request.form()
+    user = db.get(User, auth.user.id)
+    assert user is not None
+    try:
+        enable_user_totp(db, user, str(form.get("totp_code", "")), request)
+    except HTTPException as exc:
+        db.rollback()
+        return _redirect("/dashboard/security", f"Không bật được 2FA: {exc.detail}", "danger")
+    return _redirect("/dashboard/security", "Đã bật xác thực 2 yếu tố (TOTP) thành công!")
+
+
+@router.post("/dashboard/security/totp/disable")
+async def web_totp_disable(request: Request, auth: AuthContext = Depends(require_csrf),
+                           db: Session = Depends(get_db)):
+    if (redir := _need_parent(auth)) is not None:
+        return redir
+    form = await request.form()
+    user = db.get(User, auth.user.id)
+    assert user is not None
+    try:
+        disable_user_totp(db, user, str(form.get("password", "")), str(form.get("totp_code", "")), request)
+    except HTTPException as exc:
+        db.rollback()
+        return _redirect("/dashboard/security", f"Không tắt được 2FA: {exc.detail}", "danger")
+    return _redirect("/dashboard/security", "Đã tắt xác thực 2 yếu tố (TOTP).", "info")
 
 
 @router.get("/healthz")

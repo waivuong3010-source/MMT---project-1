@@ -21,18 +21,28 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import EVENT_TYPES, Child, ChildRequest, DailyUsage, Device, Event, User, utcnow
+from app.models import (
+    EVENT_TYPES,
+    Child,
+    ChildRequest,
+    DailyAppGroupUsage,
+    DailyUsage,
+    Device,
+    Event,
+    User,
+    utcnow,
+)
 from app.security import encrypt_field, enforce_rate_limit, require_device, verify_password
 from app.services import (
     audit,
     is_valid_domain,
+    local_day,
     normalize_domain,
     get_or_create_policy,
     minimize_subject,
     parse_ts,
     serialize_request,
     take_pending_commands,
-    usage_day,
 )
 
 router = APIRouter(tags=["events"])
@@ -47,8 +57,26 @@ class HeartbeatIn(BaseModel):
     is_locked: bool = False
     # NaN/Infinity/số khổng lồ trước đây gây lỗi 500 (tràn số khi lưu clock_skew_sec)
     agent_utc_ts: float | None = Field(default=None, ge=0, le=4e9, allow_inf_nan=False)
-    # Ngày của bộ đếm used_seconds_today theo agent (YYYY-MM-DD). Không gửi → ngày UTC hiện tại.
+    # Ngày của bộ đếm used_seconds_today theo agent (YYYY-MM-DD). Không gửi → ngày địa phương.
     usage_day: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # Bộ đếm độc lập theo nhóm ứng dụng (F1 NÊN CÓ): {group_id: used_seconds}
+    app_group_usage: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("app_group_usage")
+    @classmethod
+    def _validate_group_usage(cls, v: dict[str, int]) -> dict[str, int]:
+        if len(v) > 20:
+            raise ValueError("app_group_usage tối đa 20 nhóm")
+        cleaned: dict[str, int] = {}
+        for gid, sec in v.items():
+            key = str(gid).strip().lower()
+            if not key or len(key) > 32 or not all(c.isalnum() or c in "_-" for c in key):
+                raise ValueError(f"group_id không hợp lệ: {gid!r}")
+            val = int(sec)
+            if not 0 <= val <= 24 * 3600:
+                raise ValueError(f"Thời lượng nhóm {gid} phải trong khoảng 0..86400 giây")
+            cleaned[key] = val
+        return cleaned
 
 
 class EventIn(BaseModel):
@@ -114,8 +142,8 @@ def heartbeat(
     device.clock_skew_sec = skew
 
     # Tổng hợp thời lượng theo ngày: lấy giá trị lớn nhất trong ngày (agent đếm tăng dần)
-    # Dùng đúng ngày của bộ đếm trên agent (agent reset lúc 0h UTC) để không đếm trùng qua đêm
-    day = body.usage_day or usage_day(now)
+    # Dùng đúng ngày của bộ đếm trên agent (agent reset lúc 0h giờ địa phương) để không lệch ngày 0h–7h VN
+    day = body.usage_day or local_day(now)
     try:
         day_ok = abs((datetime.strptime(day, "%Y-%m-%d") - now).days) <= 2
     except ValueError:
@@ -130,6 +158,16 @@ def heartbeat(
         set_={"used_seconds": func.max(DailyUsage.used_seconds, stmt.excluded.used_seconds)},
     )
     db.execute(stmt)
+
+    for gid, sec in body.app_group_usage.items():
+        gstmt = sqlite_insert(DailyAppGroupUsage).values(
+            child_id=device.child_id, device_id=device.id, day=day, group_id=gid, used_seconds=int(sec)
+        )
+        gstmt = gstmt.on_conflict_do_update(
+            index_elements=["device_id", "day", "group_id"],
+            set_={"used_seconds": func.max(DailyAppGroupUsage.used_seconds, gstmt.excluded.used_seconds)},
+        )
+        db.execute(gstmt)
 
     child = db.get(Child, device.child_id)
     pol = get_or_create_policy(db, child)

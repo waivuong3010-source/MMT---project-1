@@ -42,6 +42,8 @@ from app.security import (
 )
 from app.services import (
     AGE_GROUPS,
+    active_parent_pause_until,
+    active_reward_bonus_minutes,
     audit,
     child_display_name,
     command_hub,
@@ -112,11 +114,14 @@ async def revoke_device(db: Session, user: User, device: Device, request: Reques
 def serialize_child(db: Session, child: Child) -> dict[str, Any]:
     pol = get_or_create_policy(db, child)
     body = policy_body(pol)
-    quota = (
+    base_quota = (
         body.get("daily_quota_weekend_min", 120)
         if local_now().weekday() >= 5
         else body.get("daily_quota_weekday_min", 90)
     )
+    reward_bonus = active_reward_bonus_minutes(body)
+    pause_until = active_parent_pause_until(body)
+    quota = base_quota + reward_bonus
     used = today_used_minutes(db, child.id)
     return {
         "child_id": child.id,
@@ -125,7 +130,10 @@ def serialize_child(db: Session, child: Child) -> dict[str, Any]:
         "age_group": child.age_group,
         "used_minutes": used,
         "quota_minutes": quota,
+        "reward_bonus_minutes": reward_bonus,
         "remaining_minutes": max(0, quota - used),
+        "parent_paused": pause_until is not None,
+        "parent_pause_until": pause_until,
         "policy_id": pol.id,
         "policy_version": pol.version,
     }

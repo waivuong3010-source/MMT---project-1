@@ -6,16 +6,17 @@
 OGK-Server (\texttt{server/}) được xây dựng bằng FastAPI \cite{fastapiDocs}, SQLAlchemy 2.0 và SQLite ở chế độ \textbf{WAL} (\emph{Write-Ahead Logging}) để heartbeat của nhiều Agent và thao tác của Dashboard có thể đọc/ghi đồng thời. Mã nguồn chia lớp rõ ràng:
 \begin{itemize}
     \item \texttt{app/config.py}: đọc toàn bộ khóa bí mật (\texttt{OGK\_HMAC\_SECRET}, \texttt{OGK\_AES\_KEY}, \texttt{OGK\_DEVICE\_PEPPER}) từ biến môi trường/tệp \texttt{.env}; chế độ \texttt{production} từ chối khởi động nếu thiếu khóa (không hardcode).
-    \item \texttt{app/models.py}: 13 bảng; \texttt{app/security.py}: mật mã, phiên, CSRF, RBAC; \texttt{app/services.py}: nghiệp vụ dùng chung (chính sách, audit, lệnh khẩn, báo cáo, xóa dữ liệu).
+    \item \texttt{app/models.py}: 14 bảng; \texttt{app/security.py}: mật mã, phiên, CSRF, RBAC; \texttt{app/services.py}: nghiệp vụ dùng chung (chính sách, audit, lệnh khẩn, báo cáo, xóa dữ liệu).
     \item \texttt{app/routers/}: \texttt{auth}, \texttt{enroll}, \texttt{policy}, \texttt{events}, \texttt{commands} (WebSocket), \texttt{reports}, \texttt{audit} và \texttt{web} (render template Jinja2 của Dashboard với dữ liệu thật).
 \end{itemize}
 
 \subsection{Mô hình dữ liệu 1 phụ huynh : n trẻ : m thiết bị}
-\begin{table}[H]
+\begin{table}[htbp]
 \centering
 \caption{Các bảng chính của OGK-Server}
 \label{tab:server_tables}
-\begin{tabularx}{\textwidth}{|l|X|}
+{\linespread{1.15}\selectfont\small
+\begin{tabularx}{\textwidth}{|p{5.2cm}|X|}
 \hline
 \textbf{Bảng} & \textbf{Vai trò \& trường đáng chú ý} \\
 \hline
@@ -25,19 +26,20 @@ OGK-Server (\texttt{server/}) được xây dựng bằng FastAPI \cite{fastapiD
 \hline
 \texttt{devices} & Thuộc 1 trẻ; băm fingerprint; người \& IP đồng ý ghép đôi; trạng thái heartbeat, lệch đồng hồ, \texttt{revoked\_at}. \\
 \hline
-\texttt{enroll\_codes}, \texttt{device\_tokens}, \texttt{web\_sessions} & Chỉ lưu bản băm của mã ghép, token và phiên; có hạn dùng và thu hồi. \\
+\texttt{enroll\_codes}, \texttt{device\_\allowbreak tokens}, \texttt{web\_sessions} & Chỉ lưu bản băm của mã ghép, token và phiên; có hạn dùng và thu hồi. \\
 \hline
 \texttt{policies} & Chính sách hiện hành mỗi trẻ (JSON), \texttt{version}, \texttt{signature\_hmac}. \\
 \hline
 \texttt{events} & \textbf{Đúng 7 trường F3} + \texttt{idempotency\_key} (UNIQUE) chống đếm trùng. \\
 \hline
-\texttt{daily\_usage}, \texttt{child\_requests}, \texttt{pending\_commands} & Tổng thời lượng/ngày; yêu cầu của trẻ (NT3, lý do mã hóa); lệnh khẩn chờ giao. \\
+\texttt{daily\_usage}, \texttt{daily\_app\_\allowbreak group\_usage}, \texttt{child\_requests}, \texttt{pending\_commands} & Tổng thời lượng/ngày; bộ đếm độc lập theo nhóm ứng dụng (F1); yêu cầu của trẻ (NT3, lý do mã hóa); lệnh khẩn chờ giao. \\
 \hline
 \texttt{audit\_logs} & Ai, lúc nào, IP, hành động, giá trị cũ $\rightarrow$ mới (F4, NT5). \\
 \hline
 \texttt{domain\_categories} & 234 tên miền thuộc 6 nhóm + nhãn \texttt{doh\_bypass}, \texttt{gambling\_sim}, \texttt{nt6\_permanent}, \texttt{safesearch}. \\
 \hline
 \end{tabularx}
+}
 \end{table}
 
 \subsection{Giao thức đồng bộ phía Server}

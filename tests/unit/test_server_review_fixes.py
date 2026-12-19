@@ -200,3 +200,154 @@ def test_second_level_domain_knows_more_public_suffixes() -> None:
     assert second_level_domain("www.storyweaver.org.in") == "storyweaver.org.in"
     assert second_level_domain("abc.github.io") == "abc.github.io"
     assert second_level_domain("m.tratu.soha.vn") == "soha.vn"
+
+
+def test_legacy_policy_gets_f1_f2_defaults_and_group_usage_uses_local_day(tmp_path: Path) -> None:
+    import json
+    from app.models import Policy
+    from app.services import local_day
+
+    client = make_server(tmp_path)
+    agent, auth, cid = _enroll(client)
+
+    db = database.SessionLocal()
+    pol = db.query(Policy).filter(Policy.child_id == cid).first()
+    body = json.loads(pol.body_json)
+    body.pop("app_group_budgets", None)
+    body.pop("lock_manual_dns", None)
+    pol.body_json = json.dumps(body)
+    db.commit()
+    db.close()
+
+    fetched = agent.get("/policy", headers=auth).json()
+    assert fetched["lock_manual_dns"] is True
+    assert [g["group_id"] for g in fetched["app_group_budgets"]] == ["study", "games"]
+
+    agent.post(
+        "/heartbeat",
+        json={"used_seconds_today": 1800, "usage_day": local_day(), "app_group_usage": {"games": 1800}},
+        headers=auth,
+    )
+    login(client, *PARENT)
+    rep = client.get(f"/reports/summary?child_id={cid}").json()
+    games = {g["group_id"]: g for g in rep["app_group_usage"]}["games"]
+    assert games["used_minutes"] == 30 and games["remaining_minutes"] == 15
+
+
+def test_today_used_minutes_and_heartbeat_fallback_use_local_day(tmp_path: Path, monkeypatch) -> None:
+    """Giả lập 02:00 sáng giờ VN (19:00 UTC hôm trước): không đọc nhầm tổng ngày hôm qua."""
+    from datetime import datetime
+    import app.routers.events as events_router
+    import app.services as services_mod
+    from app.models import Device
+
+    client = make_server(tmp_path)
+    agent, auth, cid = _enroll(client)
+
+    fake_utc = datetime(2026, 12, 19, 19, 0, 0)  # 02:00 sáng 20/12 giờ VN (UTC+7)
+    monkeypatch.setattr(services_mod, "utcnow", lambda: fake_utc)
+    monkeypatch.setattr(events_router, "utcnow", lambda: fake_utc)
+
+    assert services_mod.usage_day() == "2026-12-20"
+
+    db = database.SessionLocal()
+    dev_id = db.query(Device).filter(Device.child_id == cid).first().id
+    db.add(DailyUsage(child_id=cid, device_id=dev_id, day="2026-12-19", used_seconds=90 * 60))
+    db.commit()
+    db.close()
+
+    # Heartbeat không gửi usage_day -> phải fallback về ngày địa phương 2026-12-20
+    r = agent.post("/heartbeat", json={"used_seconds_today": 15 * 60}, headers=auth)
+    assert r.status_code == 200
+
+    db = database.SessionLocal()
+    rows = {d.day: d.used_seconds for d in db.query(DailyUsage).filter(DailyUsage.child_id == cid).all()}
+    assert rows == {"2026-12-19": 5400, "2026-12-20": 900}
+    assert services_mod.today_used_minutes(db, cid) == 15
+    db.close()
+
+    login(client, *PARENT)
+    children = client.get("/children").json()["children"]
+    child_row = next(c for c in children if c["child_id"] == cid)
+    assert child_row["used_minutes"] == 15
+
+    rep = client.get(f"/reports/summary?child_id={cid}&days=7").json()
+    daily = {d["date"]: d["minutes"] for d in rep["daily_usage"]}
+    assert daily["2026-12-20"] == 15
+    assert daily["2026-12-19"] == 90
+
+
+def test_dashboard_policy_3min_allowlists_uncategorized_and_add_child(tmp_path: Path) -> None:
+    import json
+    from dashboard.app_adapter import default_schedule_matrix_7x48
+
+    client = make_server(tmp_path)
+    _, _, cid = _enroll(client)
+    info = login(client, *PARENT)
+    csrf = info["csrf_token"]
+
+    # Phụ huynh đã có sẵn hồ sơ trẻ vẫn thấy form thêm bé trên /dashboard và tạo thêm được bé mới
+    before_count = len(client.get("/children").json()["children"])
+    assert before_count >= 1
+    dash = client.get("/dashboard")
+    assert dash.status_code == 200
+    assert 'action="/dashboard/children"' in dash.text
+    r_add = client.post(
+        "/dashboard/children",
+        data={"csrf_token": csrf, "display_name": "Bé Na", "age_group": "6-11"},
+        follow_redirects=False,
+    )
+    assert r_add.status_code == 303 and "child_id=" in r_add.headers["location"]
+    after_children = client.get("/children").json()["children"]
+    assert len(after_children) == before_count + 1
+    assert any(c["name"] == "Bé Na" for c in after_children)
+
+    # Lưu chính sách qua form web với quota 3 phút, uncategorized, allowed_domains và allowed_apps
+    r_pol = client.post(
+        "/dashboard/policy",
+        data={
+            "csrf_token": csrf,
+            "child_id": cid,
+            "age_group": "6-11",
+            "daily_quota_weekday_min": "3",
+            "daily_quota_weekend_min": "0",
+            "schedule_matrix_7x48": json.dumps(default_schedule_matrix_7x48()),
+            "blocked_categories": ["social", "uncategorized"],
+            "custom_blocked_domains": "example-game.test",
+            "allowed_domains": "scratch.mit.edu",
+            "blocked_apps_text": "",
+            "allowed_apps_text": "scratch.exe",
+            "app_group_budgets_submitted": "1",
+            "study_limit_min": "",
+            "study_exempt": "1",
+            "study_apps_text": "",
+            "games_limit_min": "45",
+            "games_apps_text": "",
+            "safesearch_enforced": "1",
+            "lock_manual_dns": "1",
+            "offline_grace_days": "3",
+            "offline_fallback": "fail-open",
+        },
+        follow_redirects=False,
+    )
+    assert r_pol.status_code == 303
+    pol = client.get(f"/policies/{cid}").json()
+    assert pol["daily_quota_weekday_min"] == 3
+    assert pol["daily_quota_weekend_min"] == 0
+    assert "uncategorized" in pol["blocked_categories"]
+    assert pol["allowed_domains"] == ["scratch.mit.edu"]
+    assert pol["allowed_apps"] == [{"name": "scratch.exe", "sha256": ""}]
+
+
+def test_docs_csp_allows_swagger_while_login_stays_strict(tmp_path: Path) -> None:
+    client = make_server(tmp_path)
+    r_docs = client.get("/docs")
+    assert r_docs.status_code == 200
+    assert "https://cdn.jsdelivr.net" in r_docs.headers["content-security-policy"]
+
+    r_login = client.get("/login")
+    assert r_login.status_code == 200
+    login_csp = r_login.headers["content-security-policy"]
+    assert "cdn.jsdelivr.net" not in login_csp
+    assert "script-src 'self' 'unsafe-hashes'" in login_csp
+    assert "'unsafe-inline'" not in login_csp.split("style-src")[0]

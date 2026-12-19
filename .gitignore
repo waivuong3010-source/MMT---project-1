@@ -50,7 +50,9 @@ desktop.ini
 *.fdb_latexmk
 *.synctex.gz
 *.bbl
+*.bcf
 *.blg
+*.run.xml
 *.nav
 *.snm
 *.vrb

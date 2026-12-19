@@ -14,25 +14,35 @@ from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
 
 
-def get_foreground_app_name() -> str | None:
-    """Lấy tên tiến trình cửa sổ đang tương tác trên Windows (không lấy tiêu đề cửa sổ - NT2)."""
+def get_foreground_app_identity() -> tuple[str | None, str | None]:
+    """Lấy (tên tiến trình, đường dẫn exe) của cửa sổ đang tương tác (không lấy tiêu đề cửa sổ - NT2)."""
     if sys.platform != "win32":
-        return None
+        return None, None
     try:
         import ctypes
         from ctypes import wintypes
 
         hwnd = ctypes.windll.user32.GetForegroundWindow()
         if not hwnd:
-            return None
+            return None, None
         pid = wintypes.DWORD()
         ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if not pid.value:
-            return None
-        name = psutil.Process(pid.value).name()
-        return name.strip().lower() if name else None
+            return None, None
+        proc = psutil.Process(pid.value)
+        name = proc.name()
+        try:
+            exe_path = proc.exe()
+        except (psutil.AccessDenied, psutil.NoSuchProcess):
+            exe_path = None
+        return (name.strip().lower() if name else None), exe_path
     except Exception:
-        return None
+        return None, None
+
+
+def get_foreground_app_name() -> str | None:
+    """Lấy tên tiến trình cửa sổ đang tương tác trên Windows (không lấy tiêu đề cửa sổ - NT2)."""
+    return get_foreground_app_identity()[0]
 
 
 def compute_file_sha256(file_path: str | Path) -> str | None:
@@ -83,8 +93,9 @@ class AppController:
     def scan_and_enforce(
         self,
         process_iter_fn: Callable = psutil.process_iter,
+        exhausted_groups: dict[str, dict[str, Any]] | None = None,
     ) -> list[tuple[int, str, str]]:
-        """Quét tất cả tiến trình, kill tiến trình vi phạm và trả về [(pid, name, reason)]."""
+        """Quét tất cả tiến trình, kill tiến trình vi phạm hoặc hết ngân sách nhóm (F1/F2/NT4)."""
         blocked_hits: list[tuple[int, str, str]] = []
         policy = self._enforcer.current_policy
         if not policy:
@@ -105,6 +116,15 @@ class AppController:
 
                 exe_sha = self.get_cached_sha256(exe_path)
                 is_blocked, reason = self._enforcer.is_app_blocked(name, exe_sha)
+                if not is_blocked and exhausted_groups:
+                    matched_grp = self._enforcer.match_app_group(name, exe_sha)
+                    if matched_grp and matched_grp.get("group_id") in exhausted_groups:
+                        st = exhausted_groups[str(matched_grp["group_id"])]
+                        is_blocked = True
+                        reason = (
+                            f"Đã hết ngân sách thời gian hôm nay cho nhóm '{st['label']}' "
+                            f"({st['limit_minutes']} phút). Các nhóm khác vẫn dùng bình thường."
+                        )
                 if not is_blocked:
                     continue
 

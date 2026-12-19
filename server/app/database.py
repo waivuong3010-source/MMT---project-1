@@ -63,11 +63,40 @@ def SessionLocal() -> Session:  # noqa: N802 - giữ tên quen thuộc của SQL
     return _SessionLocal()
 
 
+def _ensure_sqlite_columns(engine: Engine) -> None:
+    """Tự bổ sung cột mới trên SQLite cũ (tránh lỗi khi nâng cấp server/data/ogk.db hiện có)."""
+    if not str(engine.url).startswith("sqlite"):
+        return
+    additions = {
+        "users": (
+            ("totp_secret_enc", "TEXT"),
+            ("totp_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+        ),
+        "audit_logs": (
+            ("prev_hash", "VARCHAR(64)"),
+            ("entry_hash", "VARCHAR(64)"),
+        ),
+    }
+    with engine.begin() as conn:
+        for table, cols in additions.items():
+            existing = {
+                row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            }
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_audit_logs_entry_hash ON audit_logs (entry_hash)"
+        )
+
+
 def init_db() -> None:
-    """Tạo bảng (migration khởi tạo). Xem server/migrations/README.md."""
+    """Tạo bảng (migration khởi tạo) và nâng cấp cột mới an toàn cho SQLite."""
     import app.models  # noqa: F401 - đăng ký metadata
 
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns(engine)
 
 
 def get_db() -> Iterator[Session]:

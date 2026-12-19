@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,18 +17,24 @@ from app.models import User, WebSession, utcnow
 from app.security import (
     PRE_CSRF_COOKIE,
     AuthContext,
+    build_otpauth_uri,
     clear_session_cookie,
     client_ip,
     create_web_session,
+    decrypt_field,
     dummy_verify,
+    encrypt_field,
     enforce_rate_limit,
+    generate_totp_secret,
     iso,
     new_token,
     require_auth,
     require_csrf,
+    require_roles,
     set_session_cookie,
     tokens_equal,
     verify_password,
+    verify_totp_code,
 )
 from app.services import audit
 
@@ -56,7 +63,7 @@ def get_login_csrf(response: Response) -> dict[str, str]:
     return {"csrf_token": issue_pre_csrf(response)}
 
 
-async def _read_credentials(request: Request) -> tuple[str, str, str | None, bool]:
+async def _read_credentials(request: Request) -> tuple[str, str, str | None, str, bool]:
     ctype = request.headers.get("content-type", "")
     if "application/json" in ctype:
         try:
@@ -69,6 +76,7 @@ async def _read_credentials(request: Request) -> tuple[str, str, str | None, boo
             str(data.get("username", "")),
             str(data.get("password", "")),
             request.headers.get("X-CSRF-Token") or data.get("csrf_token"),
+            str(data.get("totp_code", "") or ""),
             True,
         )
     form = await request.form()
@@ -76,6 +84,7 @@ async def _read_credentials(request: Request) -> tuple[str, str, str | None, boo
         str(form.get("username", "")),
         str(form.get("password", "")),
         request.headers.get("X-CSRF-Token") or form.get("csrf_token"),
+        str(form.get("totp_code", "") or ""),
         False,
     )
 
@@ -92,7 +101,7 @@ def _fail(is_json: bool, message: str, code: int):
 async def login(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     enforce_rate_limit(request, "login", settings.rate_limit_login_per_min)
-    username, password, submitted_csrf, is_json = await _read_credentials(request)
+    username, password, submitted_csrf, totp_code_val, is_json = await _read_credentials(request)
 
     pre = request.cookies.get(PRE_CSRF_COOKIE)
     if not pre or not submitted_csrf or not tokens_equal(pre, str(submitted_csrf)):
@@ -126,6 +135,21 @@ async def login(request: Request, db: Session = Depends(get_db)):
                   target_type="user", target_id=user.id, new_value={"locked_until": iso(user.locked_until)})
         db.commit()
         return _fail(is_json, GENERIC_LOGIN_ERROR, 401)
+
+    if user.totp_enabled and user.totp_secret_enc:
+        try:
+            secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
+        except Exception:
+            secret_b32 = ""
+        if not secret_b32 or not verify_totp_code(secret_b32, totp_code_val):
+            user.failed_login_count += 1
+            if user.failed_login_count >= settings.login_max_failures:
+                user.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
+                user.failed_login_count = 0
+                audit(db, request=request, actor=user, action="account_locked",
+                      target_type="user", target_id=user.id, new_value={"locked_until": iso(user.locked_until)})
+            db.commit()
+            return _fail(is_json, "Mã xác thực 2 yếu tố (TOTP) không đúng hoặc bị thiếu.", 401)
 
     user.failed_login_count = 0
     user.locked_until = None
@@ -172,6 +196,97 @@ def me(ctx: AuthContext = Depends(require_auth)) -> dict:
         "username": ctx.user.username,
         "role": ctx.user.role,
         "child_id": ctx.user.child_id,
+        "totp_enabled": bool(ctx.user.totp_enabled),
         "csrf_token": ctx.session.csrf_token,
         "session_expires_at": iso(ctx.session.expires_at),
     }
+
+
+class TotpCodeIn(BaseModel):
+    totp_code: str = Field(min_length=6, max_length=8)
+
+
+class TotpDisableIn(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+    totp_code: str = Field(min_length=6, max_length=8)
+
+
+def setup_user_totp(db: Session, user: User, request: Request) -> dict[str, str]:
+    secret_b32 = generate_totp_secret()
+    user.totp_secret_enc = encrypt_field(secret_b32, aad="user.totp")
+    user.totp_enabled = False
+    audit(db, request=request, actor=user, action="totp_setup_started", target_type="user", target_id=user.id)
+    db.commit()
+    return {
+        "secret": secret_b32,
+        "otpauth_uri": build_otpauth_uri(secret_b32, user.username),
+    }
+
+
+def enable_user_totp(db: Session, user: User, code: str, request: Request) -> None:
+    if not user.totp_secret_enc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Chưa khởi tạo khóa TOTP.")
+    secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
+    if not verify_totp_code(secret_b32, code):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mã TOTP không hợp lệ.")
+    user.totp_enabled = True
+    audit(db, request=request, actor=user, action="totp_enabled", target_type="user", target_id=user.id)
+    db.commit()
+
+
+def disable_user_totp(db: Session, user: User, password: str, code: str, request: Request) -> None:
+    if not verify_password(user.password_hash, password):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Mật khẩu không đúng.")
+    if user.totp_enabled and user.totp_secret_enc:
+        secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
+        if not verify_totp_code(secret_b32, code):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Mã TOTP không đúng.")
+    user.totp_enabled = False
+    user.totp_secret_enc = None
+    audit(db, request=request, actor=user, action="totp_disabled", target_type="user", target_id=user.id)
+    db.commit()
+
+
+@router.get("/totp/status")
+def totp_status(ctx: AuthContext = Depends(require_auth)) -> dict[str, bool]:
+    return {"enabled": bool(ctx.user.totp_enabled)}
+
+
+@router.post("/totp/setup")
+def totp_setup(
+    request: Request,
+    ctx: AuthContext = Depends(require_roles("parent", "admin")),
+    _csrf: AuthContext = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    user = db.get(User, ctx.user.id)
+    assert user is not None
+    return setup_user_totp(db, user, request)
+
+
+@router.post("/totp/enable")
+def totp_enable(
+    body: TotpCodeIn,
+    request: Request,
+    ctx: AuthContext = Depends(require_roles("parent", "admin")),
+    _csrf: AuthContext = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    user = db.get(User, ctx.user.id)
+    assert user is not None
+    enable_user_totp(db, user, body.totp_code, request)
+    return {"ok": True, "enabled": True}
+
+
+@router.post("/totp/disable")
+def totp_disable(
+    body: TotpDisableIn,
+    request: Request,
+    ctx: AuthContext = Depends(require_roles("parent", "admin")),
+    _csrf: AuthContext = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    user = db.get(User, ctx.user.id)
+    assert user is not None
+    disable_user_totp(db, user, body.password, body.totp_code, request)
+    return {"ok": True, "enabled": False}

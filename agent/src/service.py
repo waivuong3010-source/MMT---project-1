@@ -28,9 +28,15 @@ if str(_AGENT_DIR) not in sys.path:
 from cryptography import x509  # noqa: E402
 from cryptography.hazmat.primitives import hashes  # noqa: E402
 
-from src.app_controller import AppController, ForegroundAppTracker  # noqa: E402
+from src.app_controller import (  # noqa: E402
+    AppController,
+    ForegroundAppTracker,
+    get_foreground_app_identity,
+)
 from src.dns_proxy import DNSProxyEngine, LocalDNSProxyServer  # noqa: E402
+from src.http_proxy import HttpPathProxyEngine, LocalHttpProxyServer  # noqa: E402
 from src.local_store import DEFAULT_DB_PATH, LocalStore  # noqa: E402
+from src.network_guard import NetworkDnsGuard  # noqa: E402
 from src.policy_enforcer import PolicyEnforcer  # noqa: E402
 from src.screen_time import (  # noqa: E402
     ScreenTimeStatus,
@@ -140,11 +146,15 @@ class AgentIPCState:
             "lock_reason": "",
             "grace_remaining_seconds": 0,
             "clock_tampered": False,
+            "parent_paused": False,
+            "parent_pause_until": None,
+            "reward_bonus_minutes": 0,
         }
         self.notifications: deque[dict[str, str]] = deque(maxlen=50)
         self.pending_block_events: deque[dict[str, Any]] = deque(maxlen=50)
         self.parent_responses: deque[dict[str, Any]] = deque(maxlen=50)
         self.child_requests: deque[dict[str, Any]] = deque(maxlen=50)
+        self.app_group_usage: list[dict[str, Any]] = []
 
     def update_identity(self, *, child_name: str, device_id: str, policy_id: str) -> None:
         with self._lock:
@@ -152,7 +162,11 @@ class AgentIPCState:
             self.device_id = device_id
             self.policy_id = policy_id
 
-    def update_status(self, status: ScreenTimeStatus) -> None:
+    def update_status(
+        self,
+        status: ScreenTimeStatus,
+        app_group_usage: list[dict[str, Any]] | None = None,
+    ) -> None:
         with self._lock:
             self.screen_status = {
                 "used_seconds": status.used_seconds,
@@ -162,7 +176,12 @@ class AgentIPCState:
                 "lock_reason": status.lock_reason,
                 "grace_remaining_seconds": status.grace_remaining_seconds,
                 "clock_tampered": status.clock_tampered,
+                "parent_paused": status.parent_paused,
+                "parent_pause_until": status.parent_pause_until,
+                "reward_bonus_minutes": status.reward_bonus_minutes,
             }
+            if app_group_usage is not None:
+                self.app_group_usage = list(app_group_usage)
 
     def push_notification(self, kind: str, title: str, message: str) -> None:
         with self._lock:
@@ -220,7 +239,11 @@ class AgentIPCState:
                 "in_grace_period": grace_sec > 0,
                 "grace_seconds_left": int(round(grace_sec)),
                 "is_locked": bool(st["should_lock"]),
+                "parent_paused": bool(st.get("parent_paused", False)),
+                "parent_pause_until": st.get("parent_pause_until"),
+                "reward_bonus_minutes": int(st.get("reward_bonus_minutes", 0)),
                 "online": self.online,
+                "app_group_usage": list(self.app_group_usage),
                 "pending_block_events": block_events,
                 "parent_responses": responses,
             }
@@ -259,6 +282,8 @@ def start_ipc_server(
     on_child_request: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     get_transparency: Callable[[], dict[str, Any]] | None = None,
     on_uninstall: Callable[[str, str], tuple[int, dict[str, Any]]] | None = None,
+    get_rewards: Callable[[], dict[str, Any]] | None = None,
+    on_reward_submit: Callable[[str, str], tuple[int, dict[str, Any]]] | None = None,
 ) -> ThreadingHTTPServer:
     """Khởi chạy HTTP IPC cục bộ bảo vệ bằng X-OGK-Token / X-OGK-Local-Token."""
 
@@ -309,6 +334,12 @@ def start_ipc_server(
                     self._send_json(200, get_transparency())
                 else:
                     self._send_json(200, {"ok": True, "audit_logs": [], "top_apps": [], "top_domains": []})
+                return
+            if path == "/ipc/rewards":
+                if get_rewards is not None:
+                    self._send_json(200, get_rewards())
+                else:
+                    self._send_json(200, {"ok": True, "tasks": []})
                 return
             self._send_json(404, {"error": "not_found"})
 
@@ -374,6 +405,17 @@ def start_ipc_server(
                 self._send_json(503, {"ok": False, "error": "Chưa kết nối OGK-Server."})
                 return
 
+            if path == "/ipc/rewards/submit":
+                if on_reward_submit is not None:
+                    code, payload = on_reward_submit(
+                        str(data.get("task_id", "")),
+                        str(data.get("note", "")),
+                    )
+                    self._send_json(code, payload)
+                    return
+                self._send_json(503, {"ok": False, "error": "Chưa kết nối OGK-Server."})
+                return
+
             self._send_json(404, {"error": "not_found"})
 
     server = ThreadingHTTPServer((host, port), IPCHandler)
@@ -397,8 +439,17 @@ class AgentCoordinator:
         enable_ws: bool = True,
         enable_os_lock: bool = False,
         strict_dns: bool = False,
+        enable_network_dns_guard: bool = False,
+        enable_http_proxy: bool = False,
+        http_proxy_port: int = 8888,
+        enable_https_inspection: bool = False,
+        ca_cert_path: str | Path | None = None,
+        ca_key_path: str | Path | None = None,
+        eye_break_interval_sec: float = 1200.0,
         ipc_token: str | None = None,
         ipc_token_file: str | Path | None = None,
+        foreground_identity_fn: Callable[[], tuple[str | None, str | None]] = get_foreground_app_identity,
+        network_guard: NetworkDnsGuard | None = None,
     ) -> None:
         self.store = store
         self.enforcer = enforcer
@@ -427,7 +478,7 @@ class AgentCoordinator:
         self._ipc_port = ipc_port
         self._ws_thread: threading.Thread | None = None
 
-        self.tracker = ScreenTimeTracker(store, enforcer)
+        self.tracker = ScreenTimeTracker(store, enforcer, eye_break_interval_sec=eye_break_interval_sec)
         self.app_controller = AppController(
             store,
             enforcer,
@@ -445,11 +496,46 @@ class AgentCoordinator:
             if enable_dns
             else None
         )
+        self.http_proxy_engine = HttpPathProxyEngine(
+            store,
+            enforcer,
+            on_block=self._on_domain_blocked,
+            now_utc_fn=self.tracker.effective_utc_dt,
+        )
+        self.http_proxy_server = (
+            LocalHttpProxyServer(
+                self.http_proxy_engine,
+                enforcer,
+                host="127.0.0.1",
+                port=http_proxy_port,
+                enable_https_inspection=enable_https_inspection,
+                ca_cert_path=ca_cert_path,
+                ca_key_path=ca_key_path,
+                upstream_ca_path=ca_cert_path,
+                now_utc_fn=self.tracker.effective_utc_dt,
+            )
+            if enable_http_proxy
+            else None
+        )
+        self._enable_network_dns_guard = enable_network_dns_guard
+        self._foreground_identity_fn = foreground_identity_fn
+        self.network_guard = network_guard or NetworkDnsGuard(
+            store,
+            enabled=enable_network_dns_guard and enforcer.should_lock_manual_dns(),
+            on_tamper=self._on_dns_tamper,
+        )
+        self._last_network_guard_check: float = 0.0
 
         self._was_locked: bool = False
         self._clock_warned: bool = False
         self._last_policy_version: int = store.get_policy_version()
         self._refresh_identity_and_dns()
+
+    def _on_dns_tamper(self, iface: str, detected_servers: list[str]) -> None:
+        detected = ", ".join(detected_servers) if detected_servers else "DHCP"
+        msg = f"Phát hiện đổi DNS thủ công trên '{iface}' ({detected}) -> đã tự động khôi phục về 127.0.0.1."
+        self.store.add_audit_log("Hệ thống (F2)", msg)
+        self.ipc_state.push_notification("dns_tamper", "Khóa cấu hình DNS (F2)", msg)
 
     def _current_policy_id(self) -> str:
         pol = self.enforcer.current_policy or {}
@@ -525,6 +611,7 @@ class AgentCoordinator:
         with self.ipc_state._lock:
             st = dict(self.ipc_state.screen_status)
             child_name = self.ipc_state.child_name
+            group_usage = list(self.ipc_state.app_group_usage)
         used_min = int(round(float(st.get("used_seconds", 0)) / 60.0))
         quota_min = int(round(float(st.get("quota_seconds", 0)) / 60.0))
         rem_sec = float(st.get("remaining_seconds", 0))
@@ -535,6 +622,7 @@ class AgentCoordinator:
             "used_minutes": used_min,
             "quota_minutes": quota_min,
             "remaining_minutes": rem_min,
+            "app_group_usage": group_usage,
             **summary,
         }
 
@@ -548,6 +636,32 @@ class AgentCoordinator:
                 return 200, res
             return 403, res
         except Exception as exc:
+            return 503, {"ok": False, "error": f"Lỗi kết nối OGK-Server: {exc}"}
+
+    def _get_rewards_payload(self) -> dict[str, Any]:
+        if not self.sync_client or not self.store.get_state("access_token"):
+            return {"ok": True, "tasks": []}
+        try:
+            return {"ok": True, "tasks": self.sync_client.list_device_rewards()}
+        except Exception as exc:
+            return {"ok": False, "error": f"Lỗi kết nối OGK-Server: {exc}", "tasks": []}
+
+    def _handle_reward_submit(self, task_id: str, note: str) -> tuple[int, dict[str, Any]]:
+        if not self.sync_client or not self.store.get_state("access_token"):
+            return 503, {"ok": False, "error": "Thiết bị chưa ghép đôi hoặc chưa kết nối OGK-Server."}
+        if not task_id.strip():
+            return 400, {"ok": False, "error": "Thiếu task_id."}
+        try:
+            task = self.sync_client.submit_device_reward(task_id.strip(), note)
+            return 200, {"ok": True, "task": task}
+        except Exception as exc:
+            resp = getattr(exc, "response", None)
+            if resp is not None and 400 <= getattr(resp, "status_code", 0) < 500:
+                try:
+                    detail = resp.json().get("detail", str(exc))
+                except Exception:
+                    detail = str(exc)
+                return resp.status_code, {"ok": False, "error": str(detail)}
             return 503, {"ok": False, "error": f"Lỗi kết nối OGK-Server: {exc}"}
 
     def handle_remote_command(self, cmd: dict[str, Any]) -> None:
@@ -567,6 +681,20 @@ class AgentCoordinator:
                 "Ba/Mẹ đã cộng thêm 15 phút",
                 "Em được cộng thêm 15 phút sử dụng máy tính.",
             )
+        elif action == "SYNC_POLICY":
+            if self.sync_client and self.store.get_state("access_token"):
+                try:
+                    if self.sync_client.fetch_policy():
+                        new_ver = self.store.get_policy_version()
+                        if new_ver != self._last_policy_version:
+                            self.store.add_audit_log(
+                                "Ba/Mẹ (chính sách)",
+                                f"Đồng bộ quy định v{self._last_policy_version} -> v{new_ver}",
+                            )
+                            self._last_policy_version = new_ver
+                            self._refresh_identity_and_dns()
+                except Exception as exc:
+                    logger.debug("SYNC_POLICY lỗi: %s", exc)
         elif action == "WIPE_LOCAL_DATA":
             self.store.wipe_all()
             self.enforcer._policy = None
@@ -594,6 +722,7 @@ class AgentCoordinator:
                 used_sec,
                 is_locked,
                 usage_day=self.tracker.current_date,
+                app_group_usage=self.tracker.get_group_usage_seconds(),
             )
             self.ipc_state.online = True
 
@@ -655,20 +784,45 @@ class AgentCoordinator:
             if expired and fallback == "fail-closed":
                 offline_reason = "Đã quá hạn ngoại tuyến cho phép; cần kết nối lại OGK-Server."
 
+        if self._enable_network_dns_guard and self.dns_server is not None:
+            self.network_guard.set_enabled(self.enforcer.should_lock_manual_dns())
+
+        fg_name, fg_exe = self._foreground_identity_fn()
+        active_group_id: str | None = None
+        if fg_name:
+            fg_sha = self.app_controller.get_cached_sha256(fg_exe)
+            matched_grp = self.enforcer.match_app_group(fg_name, fg_sha)
+            if matched_grp:
+                active_group_id = str(matched_grp["group_id"])
+
         session_locked = is_windows_session_locked()
         ext_idle = self.ipc_state.get_recent_external_idle()
         status, warnings = self.tracker.tick(
             is_session_locked=session_locked,
             external_idle_seconds=ext_idle,
             offline_force_lock_reason=offline_reason,
+            active_app_group=active_group_id,
         )
-        self.ipc_state.update_status(status)
+        self.ipc_state.update_status(status, app_group_usage=self.tracker.get_group_statuses())
 
         for w in warnings:
             self.ipc_state.push_notification(
                 "quota_warning",
                 f"Còn {w} phút sử dụng",
                 f"Máy sẽ tự khóa sau {w} phút nữa (có 60 giây ân hạn để lưu bài).",
+            )
+        for gw in self.tracker.pop_group_warnings():
+            self.ipc_state.push_notification(
+                "quota_warning",
+                f"Nhóm {gw['label']} còn {gw['threshold_min']} phút",
+                f"Ngân sách cho nhóm '{gw['label']}' còn {gw['threshold_min']} phút hôm nay.",
+            )
+
+        if not status.should_lock and not status.parent_paused and self.tracker.pop_eye_break_reminder():
+            self.ipc_state.push_notification(
+                "eye_break",
+                "Đến giờ nghỉ mắt 20-20-20 rồi!",
+                "Em đã nhìn màn hình liên tục 20 phút. Hãy nhìn ra xa khoảng 6 mét trong 20 giây nhé!",
             )
 
         if status.should_lock and not self._was_locked:
@@ -678,8 +832,14 @@ class AgentCoordinator:
                 lock_windows_workstation()
         self._was_locked = status.should_lock
 
-        self.app_controller.scan_and_enforce()
-        self.foreground_tracker.tick(is_paused=session_locked or status.should_lock)
+        if not status.parent_paused:
+            self.app_controller.scan_and_enforce(exhausted_groups=self.tracker.exhausted_app_groups())
+        self.foreground_tracker.tick(is_paused=session_locked or status.should_lock or status.parent_paused)
+
+        now_mono = time.monotonic()
+        if (now_mono - self._last_network_guard_check) >= 5.0:
+            self._last_network_guard_check = now_mono
+            self.network_guard.tick()
 
         if self.ipc_state.tray_seen and not self.ipc_state.is_tray_alive(self.tray_timeout_sec):
             self.stop_event.set()
@@ -705,6 +865,8 @@ class AgentCoordinator:
             on_child_request=self._submit_child_request,
             get_transparency=self._get_transparency_payload,
             on_uninstall=self._handle_lawful_uninstall,
+            get_rewards=self._get_rewards_payload,
+            on_reward_submit=self._handle_reward_submit,
         )
         if self.dns_server is not None:
             try:
@@ -715,6 +877,18 @@ class AgentCoordinator:
                 logger.warning("Không mở được DNS Proxy tại 127.0.0.1:%d (%s)", self.dns_server.bound_port, exc)
                 self.dns_server = None
 
+        if self.http_proxy_server is not None:
+            try:
+                self.http_proxy_server.start()
+                logger.info("HTTP/HTTPS Path Proxy đang chạy tại 127.0.0.1:%d", self.http_proxy_server.bound_port)
+            except OSError as exc:
+                logger.warning("Không mở được HTTP/HTTPS Proxy (%s)", exc)
+                self.http_proxy_server = None
+
+        if self.dns_server is not None and self._enable_network_dns_guard and self.enforcer.should_lock_manual_dns():
+            guard_st = self.network_guard.start()
+            logger.info("NetworkDnsGuard: %s", guard_st.detail)
+
         if self.sync_client is not None and self._enable_ws:
             self._ws_thread = threading.Thread(target=self._run_ws_loop, daemon=True)
             self._ws_thread.start()
@@ -722,6 +896,9 @@ class AgentCoordinator:
     def stop(self) -> None:
         self.stop_event.set()
         self.foreground_tracker.flush()
+        self.network_guard.stop()
+        if self.http_proxy_server is not None:
+            self.http_proxy_server.stop()
         if self.dns_server is not None:
             self.dns_server.stop()
         if self._ipc_server is not None:
@@ -756,7 +933,12 @@ def _build_default_coordinator(for_service: bool = False) -> AgentCoordinator:
     db_path = _resolve_db_path(for_service=for_service)
     store = LocalStore(db_path)
 
-    hmac_secret = os.environ.get("OGK_HMAC_SECRET") or store.get_state("hmac_secret") or "dev-lab-hmac-secret"
+    hmac_secret = os.environ.get("OGK_HMAC_SECRET") or store.get_state("hmac_secret")
+    if not hmac_secret:
+        logger.warning(
+            "Thiếu OGK_HMAC_SECRET — đang dùng khóa lab tạm thời. Hãy thiết lập OGK_HMAC_SECRET khớp OGK-Server."
+        )
+        hmac_secret = "dev-lab-hmac-secret"
     server_url = os.environ.get("OGK_SERVER_URL") or store.get_state("server_url") or "https://localhost:8443"
     ca_path = _AGENT_DIR / "certs" / "ca.crt"
     server_crt = _AGENT_DIR / "certs" / "server.crt"
@@ -770,6 +952,15 @@ def _build_default_coordinator(for_service: bool = False) -> AgentCoordinator:
     enable_dns = os.environ.get("OGK_ENABLE_DNS", "1") != "0"
     strict_dns = os.environ.get("OGK_DNS_STRICT", "0") == "1"
     enable_os_lock = os.environ.get("OGK_ENABLE_OS_LOCK", "1" if for_service else "0") == "1"
+    enable_network_dns_guard = os.environ.get(
+        "OGK_ENABLE_NETWORK_DNS_GUARD",
+        "1" if for_service else "0",
+    ) == "1"
+    enable_http_proxy = os.environ.get("OGK_ENABLE_HTTP_PROXY", "0") == "1"
+    http_proxy_port = int(os.environ.get("OGK_HTTP_PROXY_PORT", "8888"))
+    enable_https_inspection = os.environ.get("OGK_ENABLE_HTTPS_INSPECTION", "0") == "1"
+    ca_key_path = _AGENT_DIR / "certs" / "ca.key"
+    eye_break_interval_sec = float(os.environ.get("OGK_EYE_BREAK_INTERVAL_SEC", "1200"))
     ipc_token_file = _resolve_ipc_token_file(db_path, for_service=for_service)
 
     enforcer = PolicyEnforcer(store, hmac_secret)
@@ -790,6 +981,13 @@ def _build_default_coordinator(for_service: bool = False) -> AgentCoordinator:
         enable_ws=True,
         enable_os_lock=enable_os_lock,
         strict_dns=strict_dns,
+        enable_network_dns_guard=enable_network_dns_guard,
+        enable_http_proxy=enable_http_proxy,
+        http_proxy_port=http_proxy_port,
+        enable_https_inspection=enable_https_inspection,
+        ca_cert_path=ca_path if ca_path.exists() else None,
+        ca_key_path=ca_key_path if ca_key_path.exists() else None,
+        eye_break_interval_sec=eye_break_interval_sec,
         ipc_token_file=ipc_token_file,
     )
 
@@ -797,7 +995,12 @@ def _build_default_coordinator(for_service: bool = False) -> AgentCoordinator:
 def _cmd_enroll(args: argparse.Namespace) -> int:
     _load_env_files()
     store = LocalStore(_resolve_db_path(for_service=False))
-    hmac_secret = args.hmac_secret or os.environ.get("OGK_HMAC_SECRET") or store.get_state("hmac_secret") or "dev-lab-hmac-secret"
+    hmac_secret = args.hmac_secret or os.environ.get("OGK_HMAC_SECRET") or store.get_state("hmac_secret")
+    if not hmac_secret:
+        logger.warning(
+            "Thiếu --hmac-secret / OGK_HMAC_SECRET — đang dùng khóa lab tạm thời. Hãy truyền khóa khớp OGK-Server."
+        )
+        hmac_secret = "dev-lab-hmac-secret"
     server_url = args.server or os.environ.get("OGK_SERVER_URL") or store.get_state("server_url") or "https://localhost:8443"
     ca_path = _AGENT_DIR / "certs" / "ca.crt"
     server_crt = _AGENT_DIR / "certs" / "server.crt"

@@ -135,6 +135,104 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("OGK Weekly Report,Bé Minh", csv_text)
         self.assertIn("TopApp,msedge.exe,30,minutes", csv_text)
         self.assertIn("TopDomain,olm.vn,14,queries", csv_text)
+        self.assertIn("Ngân sách theo Nhóm Ứng dụng", parent_html)
+        self.assertIn("study_limit_min", policy_html)
+        self.assertIn("lock_manual_dns", policy_html)
+        self.assertIn("Thời gian theo từng nhóm ứng dụng hôm nay", child_html)
+
+    def test_13_policy_form_parses_app_group_budgets_and_lock_manual_dns(self) -> None:
+        valid_sha = "c" * 64
+        form = {
+            "age_group": "6-11",
+            "daily_quota_weekday_min": "90",
+            "daily_quota_weekend_min": "120",
+            "schedule_matrix_7x48": json.dumps(default_schedule_matrix_7x48()),
+            "blocked_categories": ["social", "games"],
+            "custom_blocked_domains": "",
+            "blocked_apps_text": "",
+            "app_group_budgets_submitted": "1",
+            "study_limit_min": "",
+            "study_exempt": "1",
+            "study_apps_text": "scratch.exe\ngeogebra.exe",
+            "games_limit_min": "45",
+            "games_apps_text": f"roblox.exe|{valid_sha}",
+            "safesearch_enforced": "1",
+            "lock_manual_dns": "1",
+            "offline_grace_days": "3",
+            "offline_fallback": "fail-open",
+        }
+        updated = parse_policy_form(form, self.demo["policy"])
+        self.assertTrue(updated["lock_manual_dns"])
+        budgets = {g["group_id"]: g for g in updated["app_group_budgets"]}
+        self.assertIsNone(budgets["study"]["daily_limit_min"])
+        self.assertTrue(budgets["study"]["exempt_from_daily_quota"])
+        self.assertEqual([a["name"] for a in budgets["study"]["apps"]], ["scratch.exe", "geogebra.exe"])
+        self.assertEqual(budgets["games"]["daily_limit_min"], 45)
+        self.assertEqual(budgets["games"]["apps"], [{"name": "roblox.exe", "sha256": valid_sha}])
+
+    def test_14_policy_quota_range_allowlists_uncategorized_and_add_child_form(self) -> None:
+        valid_sha = "d" * 64
+        form = {
+            "age_group": "6-11",
+            "daily_quota_weekday_min": "3",
+            "daily_quota_weekend_min": "0",
+            "schedule_matrix_7x48": json.dumps(default_schedule_matrix_7x48()),
+            "blocked_categories": ["social", "uncategorized"],
+            "custom_blocked_domains": "example-game.test",
+            "allowed_domains": "Scratch.MIT.EDU.\nscratch.mit.edu\n",
+            "blocked_apps_text": "",
+            "allowed_apps_text": f"scratch.exe\nedu_tool.exe|{valid_sha}",
+            "safesearch_enforced": "1",
+            "offline_grace_days": "3",
+            "offline_fallback": "fail-open",
+        }
+        updated = parse_policy_form(form, self.demo["policy"])
+        self.assertEqual(updated["daily_quota_weekday_min"], 3)
+        self.assertEqual(updated["daily_quota_weekend_min"], 0)
+        self.assertIn("uncategorized", updated["blocked_categories"])
+        self.assertEqual(updated["allowed_domains"], ["scratch.mit.edu"])
+        self.assertEqual(
+            updated["allowed_apps"],
+            [
+                {"name": "scratch.exe", "sha256": ""},
+                {"name": "edu_tool.exe", "sha256": valid_sha},
+            ],
+        )
+
+        # Kiểm tra bỏ trống sẽ xóa sạch danh sách ngoại lệ; không truyền khóa sẽ giữ nguyên giá trị cũ
+        cleared = parse_policy_form({**form, "allowed_domains": "", "allowed_apps_text": ""}, updated)
+        self.assertEqual(cleared["allowed_domains"], [])
+        self.assertEqual(cleared["allowed_apps"], [])
+        legacy = {k: v for k, v in form.items() if k not in ("allowed_domains", "allowed_apps_text")}
+        preserved = parse_policy_form(legacy, updated)
+        self.assertEqual(preserved["allowed_domains"], ["scratch.mit.edu"])
+        self.assertEqual(len(preserved["allowed_apps"]), 2)
+
+        with self.assertRaises(ValueError):
+            parse_policy_form({**form, "daily_quota_weekday_min": "-1"}, self.demo["policy"])
+        with self.assertRaises(ValueError):
+            parse_policy_form({**form, "daily_quota_weekend_min": "1441"}, self.demo["policy"])
+
+        token = self.csrf.generate_token()
+        common = {
+            **self.demo,
+            "csrf_token": token,
+            "user": "parent_demo",
+            "role": "parent",
+            "active_tab": "policy",
+        }
+        policy_html = self.renderer.render("policy.html", common)
+        self.assertIn('min="0" max="1440"', policy_html)
+        self.assertIn('value="uncategorized"', policy_html)
+        self.assertIn('name="allowed_domains"', policy_html)
+        self.assertIn('name="allowed_apps_text"', policy_html)
+
+        parent_html = self.renderer.render("parent_dashboard.html", {**common, "active_tab": "overview"})
+        self.assertIn('action="/dashboard/children"', parent_html)
+        admin_html = self.renderer.render(
+            "parent_dashboard.html", {**common, "role": "admin", "active_tab": "overview"}
+        )
+        self.assertNotIn('action="/dashboard/children"', admin_html)
 
 
 if __name__ == "__main__":

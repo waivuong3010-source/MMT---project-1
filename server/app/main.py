@@ -32,7 +32,7 @@ if str(REPO_DIR) not in sys.path:  # để import package /dashboard của Thàn
 
 from dashboard.app_adapter import mount_dashboard  # noqa: E402
 
-from app.routers import audit, auth, commands, enroll, events, policy, reports, web  # noqa: E402
+from app.routers import audit, auth, commands, enroll, events, policy, reports, rewards, web  # noqa: E402
 
 logger = logging.getLogger("ogk.server")
 
@@ -55,9 +55,31 @@ async def _retention_loop(interval_sec: int) -> None:
         await asyncio.sleep(interval_sec)
 
 
+def _install_win_proactor_silence() -> tuple[asyncio.AbstractEventLoop, object] | None:
+    """Bỏ qua riêng ConnectionResetError vô hại từ _ProactorBasePipeTransport._call_connection_lost trên Windows."""
+    if sys.platform != "win32":
+        return None
+    loop = asyncio.get_running_loop()
+    prev_handler = loop.get_exception_handler()
+
+    def _handler(lp: asyncio.AbstractEventLoop, context: dict) -> None:
+        exc = context.get("exception")
+        target = f"{context.get('message', '')} {context.get('handle', '')!r}"
+        if isinstance(exc, ConnectionResetError) and "_call_connection_lost" in target:
+            return
+        if prev_handler is not None:
+            prev_handler(lp, context)
+        else:
+            lp.default_exception_handler(context)
+
+    loop.set_exception_handler(_handler)
+    return loop, prev_handler
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    saved_handler = _install_win_proactor_silence()
     task = asyncio.create_task(_retention_loop(get_settings().purge_interval_sec))
     try:
         yield
@@ -65,6 +87,8 @@ async def lifespan(_app: FastAPI):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        if saved_handler is not None:
+            saved_handler[0].set_exception_handler(saved_handler[1])
 
 
 def create_app() -> FastAPI:
@@ -99,19 +123,29 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Cache-Control", "no-store")
-        response.headers.setdefault(
-            "Content-Security-Policy",
+        if request.url.path == "/docs" and not settings.is_production:
+            # Swagger UI của FastAPI (chỉ bật ở dev) tải tài nguyên từ jsDelivr & dùng script khởi tạo inline
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "img-src 'self' data: https://fastapi.tiangolo.com; "
+                "frame-ancestors 'none'; form-action 'self'"
+            )
+        else:
             # 'unsafe-hashes' + hash: chỉ cho phép đúng 1 handler inline `this.form.submit()`
             # (ô chọn trẻ trong parent_dashboard.html), mọi script inline khác vẫn bị chặn.
-            f"default-src 'self'; script-src 'self' 'unsafe-hashes' '{_SELECT_SUBMIT_HASH}'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; frame-ancestors 'none'; form-action 'self'",
-        )
+            csp = (
+                f"default-src 'self'; script-src 'self' 'unsafe-hashes' '{_SELECT_SUBMIT_HASH}'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; frame-ancestors 'none'; form-action 'self'"
+            )
+        response.headers.setdefault("Content-Security-Policy", csp)
         if request.url.scheme == "https":
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
-    for r in (auth, enroll, policy, events, commands, reports, audit, web):
+    for r in (auth, enroll, policy, events, commands, reports, rewards, audit, web):
         app.include_router(r.router)
     mount_dashboard(app)
     return app

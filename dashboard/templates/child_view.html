@@ -7,9 +7,56 @@
   <h1>Chào {{ child.name }}! Hôm nay em đã dùng gì?</h1>
   <div>
     Em đã dùng <strong>{{ child.used_minutes }} / {{ child.quota_minutes }} phút</strong>
-    (còn lại <strong>{{ child.remaining_minutes }} phút</strong>). Dữ liệu này giống hệt những gì Ba/Mẹ xem (NT5).
+    (còn lại <strong>{{ child.remaining_minutes }} phút</strong>){% if child.get('reward_bonus_minutes', 0) > 0 %} — đã cộng <strong>+{{ child.reward_bonus_minutes }} phút</strong> thưởng nhiệm vụ!{% endif %}. Dữ liệu này giống hệt những gì Ba/Mẹ xem (NT5).
   </div>
 </div>
+
+{% if child.get('parent_paused') %}
+<div class="alert alert-info">
+  <strong>Chế độ tạm nghỉ (F4):</strong> Ba/Mẹ đang tạm dừng kiểm soát đến <code>{{ child.parent_pause_until }}</code>.
+</div>
+{% endif %}
+
+{% if reward_tasks %}
+<section class="card" style="margin-bottom: 1rem;">
+  <div class="card-header"><h3>Nhiệm vụ thưởng giờ của em (F1)</h3></div>
+  {% for task in reward_tasks %}
+    <div class="device-item">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.5rem;">
+        <strong>{{ task.title }} (+{{ task.reward_minutes }} phút)</strong>
+        <span class="badge badge-{{ 'approved' if task.status == 'approved' else ('pending' if task.status in ['assigned', 'submitted'] else 'denied') }}">{{ task.status }}</span>
+      </div>
+      {% if task.status == 'assigned' %}
+      <form method="post" action="/child-view/rewards/{{ task.id }}/submit" style="margin-top:0.55rem; display:flex; flex-wrap:wrap; gap:0.5rem;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="text" name="note" placeholder="Lời nhắn gửi Ba/Mẹ (tùy chọn)..." style="flex:1; min-width:180px;" />
+        <button type="submit" class="btn btn-success btn-sm">Con đã làm xong!</button>
+      </form>
+      {% elif task.parent_note %}
+        <div class="muted" style="margin-top:0.35rem;">Phản hồi của Ba/Mẹ: <strong>{{ task.parent_note }}</strong></div>
+      {% endif %}
+    </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if report.get('app_group_usage') %}
+<section class="card" style="margin-bottom: 1rem;">
+  <div class="card-header"><h3>Thời gian theo từng nhóm ứng dụng hôm nay</h3></div>
+  <div class="grid grid-2">
+    {% for grp in report.app_group_usage %}
+      <div class="device-item" style="margin-bottom:0;">
+        <strong>{{ grp.label }}:</strong>
+        {% if grp.limit_minutes is none %}
+          {{ grp.used_minutes }} phút (Không giới hạn)
+        {% else %}
+          {{ grp.used_minutes }} / {{ grp.limit_minutes }} phút (còn {{ grp.remaining_minutes }} phút)
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 <div class="grid grid-2" style="margin-bottom: 1rem;">
   <section class="card">
@@ -66,6 +113,7 @@
     <li><strong>Có ghi nhận:</strong> Tên phần mềm em mở, thời gian sử dụng, tên trang web chính (không lưu URL chi tiết) và các lần em gửi yêu cầu xin thêm giờ / báo chặn nhầm.</li>
     <li><strong>Không bao giờ ghi nhận:</strong> Tin nhắn, bài tập, mật khẩu, ảnh chụp màn hình hay phím em gõ.</li>
     <li><strong>Luôn luôn mở (NT6):</strong> Các trang học tập của trường và Tổng đài Quốc gia Bảo vệ Trẻ em <strong>111</strong>.</li>
+    <li><strong>Nghỉ mắt 20-20-20:</strong> Cứ mỗi 20 phút dùng máy, ứng dụng nhắc em nhìn ra xa khoảng 6 mét trong 20 giây để bảo vệ mắt.</li>
   </ul>
 </section>
 {% endblock %}

@@ -19,6 +19,30 @@
       </select>
     </form>
   </div>
+  {% if role == 'parent' %}
+  <details style="margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border);">
+    <summary class="btn btn-outline btn-sm" style="cursor:pointer; list-style:none;">+ Thêm hồ sơ trẻ</summary>
+    <form method="post" action="/dashboard/children" style="margin-top: 0.75rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="grid grid-3" style="align-items: end;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="new_child_display_name">Tên gọi của trẻ</label>
+          <input id="new_child_display_name" type="text" name="display_name" required maxlength="60" placeholder="vd: Bé Na" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="new_child_age_group">Nhóm tuổi</label>
+          <select id="new_child_age_group" name="age_group">
+            <option value="6-11">6–11 tuổi (Cấp 1)</option>
+            <option value="12-15">12–15 tuổi (Cấp 2)</option>
+          </select>
+        </div>
+        <div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Tạo hồ sơ trẻ</button>
+        </div>
+      </div>
+    </form>
+  </details>
+  {% endif %}
 </div>
 
 {% set pct_used = ((selected_child.used_minutes * 100 / selected_child.quota_minutes) | round(0)) if selected_child.quota_minutes > 0 else 0 %}
@@ -27,7 +51,9 @@
     <div class="kpi-label">Thời gian hôm nay</div>
     <div class="kpi-value">{{ selected_child.used_minutes }} <span style="font-size:1rem; font-weight:500; color:var(--muted);">/ {{ selected_child.quota_minutes }} phút</span></div>
     <div class="progress-track"><div class="progress-fill" style="width: {{ pct_used if pct_used <= 100 else 100 }}%;"></div></div>
-    <div class="muted">Còn lại {{ selected_child.remaining_minutes }} phút hôm nay</div>
+    <div class="muted">
+      Còn lại {{ selected_child.remaining_minutes }} phút hôm nay{% if selected_child.get('reward_bonus_minutes', 0) > 0 %} (gồm +{{ selected_child.reward_bonus_minutes }}p thưởng nhiệm vụ){% endif %}
+    </div>
   </div>
   <div class="card kpi-card">
     <div class="kpi-label">Thiết bị đã ghép đôi</div>
@@ -42,6 +68,58 @@
     </a>
   </div>
 </div>
+
+<div class="card" style="margin-bottom: 1rem;">
+  <div class="card-header" style="margin-bottom: 0;">
+    <div>
+      <h3>Chế độ Tạm nghỉ của Phụ huynh (F4 — 2 giờ)</h3>
+      <div class="muted">
+        {% if selected_child.get('parent_paused') %}
+          Đang <strong>TẠM DỪNG TOÀN BỘ KIỂM SOÁT</strong> đến <code>{{ selected_child.parent_pause_until }}</code> (đã ghi Audit Log).
+        {% else %}
+          Tạm dừng đếm giờ, chặn ứng dụng và lọc website trong 2 giờ khi ba mẹ ngồi cùng con (có ghi Audit Log).
+        {% endif %}
+      </div>
+    </div>
+    {% if role in ['parent', 'admin'] %}
+    <form method="post" action="/dashboard/children/{{ selected_child.child_id }}/pause">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      {% if selected_child.get('parent_paused') %}
+        <input type="hidden" name="mode" value="resume" />
+        <button type="submit" class="btn btn-success btn-sm">Tiếp tục kiểm soát ngay</button>
+      {% else %}
+        <input type="hidden" name="mode" value="pause" />
+        <button type="submit" class="btn btn-outline btn-sm">Tạm nghỉ 2 giờ</button>
+      {% endif %}
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if report.get('app_group_usage') %}
+<div class="card" style="margin-bottom: 1rem;">
+  <div class="card-header">
+    <h3>Ngân sách theo Nhóm Ứng dụng hôm nay (F1)</h3>
+    <span class="muted">Bộ đếm độc lập theo từng nhóm</span>
+  </div>
+  <div class="grid grid-2">
+    {% for grp in report.app_group_usage %}
+      <div class="device-item" style="margin-bottom:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong>{{ grp.label }} (<code>{{ grp.group_id }}</code>)</strong>
+          <span>
+            {% if grp.limit_minutes is none %}
+              <strong>{{ grp.used_minutes }} phút</strong> / Không giới hạn
+            {% else %}
+              <strong>{{ grp.used_minutes }} / {{ grp.limit_minutes }} phút</strong>
+            {% endif %}
+          </span>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 
 <div class="grid grid-2">
   <section class="card">

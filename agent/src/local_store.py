@@ -141,6 +141,18 @@ class LocalStore:
             self._conn.execute("DELETE FROM device_state WHERE key = ?", (key,))
             self._conn.commit()
 
+    def get_json_state(self, key: str, default: Any = None) -> Any:
+        raw = self.get_state(key)
+        if not raw:
+            return default
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return default
+
+    def set_json_state(self, key: str, value: Any) -> None:
+        self.set_state(key, json.dumps(value, ensure_ascii=False))
+
     # --- Cache chính sách (Policy JSON) ---
 
     def save_policy(self, policy: dict[str, Any]) -> None:

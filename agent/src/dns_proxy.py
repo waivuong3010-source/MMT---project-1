@@ -154,6 +154,12 @@ class DNSProxyEngine:
         qname = str(request.q.qname).rstrip(".").lower()
         qtype = request.q.qtype
 
+        # 0. Chế độ 'tạm nghỉ của phụ huynh' 2 giờ (F4): tạm dừng chặn tên miền
+        paused, _ = self._enforcer.is_parent_paused()
+        if paused:
+            self._log_allowed(qname)
+            return self._forward_or_servfail(request, raw_query)
+
         # 1. Đối phó DoH: trả NXDOMAIN cho canary và chặn endpoint DoH
         if qname in DOH_CANARY_DOMAINS:
             reply = request.reply()

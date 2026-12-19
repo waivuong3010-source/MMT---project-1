@@ -219,3 +219,54 @@ def test_e2e_7_dashboard_html_login_and_pages(tmp_path: Path) -> None:
     session_csrf = re.search(r'name="csrf-token" content="([^"]+)"', dash.text).group(1)
     ok = client.post("/dashboard/enroll/code", data={"child_id": cid, "csrf_token": session_csrf})
     assert ok.status_code == 200 and re.search(r'enroll-code-box">([A-Z0-9]{8})<', ok.text)
+
+
+def test_e2e_8_app_group_budgets_and_lock_manual_dns_sync(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.enroll()
+    upd = env.server.put(
+        f"/policies/{env.child_id}",
+        json={
+            "lock_manual_dns": True,
+            "app_group_budgets": [
+                {
+                    "group_id": "study",
+                    "label": "Học tập",
+                    "daily_limit_min": None,
+                    "exempt_from_daily_quota": True,
+                    "apps": [{"name": "scratch.exe", "sha256": ""}],
+                },
+                {
+                    "group_id": "games",
+                    "label": "Trò chơi",
+                    "daily_limit_min": 45,
+                    "exempt_from_daily_quota": False,
+                    "apps": [{"name": "game.exe", "sha256": "a" * 64}],
+                },
+            ],
+        },
+        headers=csrf_headers(env.parent),
+    )
+    assert upd.status_code == 200
+    # Agent đồng bộ policy và gửi 2 bộ đếm nhóm độc lập lên server qua heartbeat
+    env.agent.heartbeat(
+        used_seconds_today=1200,
+        is_locked=False,
+        app_group_usage={"study": 3600, "games": 1200},
+    )
+    assert env.enforcer.should_lock_manual_dns() is True
+    assert env.enforcer.match_app_group("renamed.exe", "a" * 64)["group_id"] == "games"
+
+    report = env.server.get(f"/reports/summary?child_id={env.child_id}").json()
+    groups = {g["group_id"]: g for g in report["app_group_usage"]}
+    assert groups["study"]["used_minutes"] == 60 and groups["study"]["limit_minutes"] is None
+    assert groups["games"]["used_minutes"] == 20 and groups["games"]["limit_minutes"] == 45
+    assert groups["games"]["remaining_minutes"] == 25
+
+    # Trẻ (child-view) xem cùng số liệu và dashboard policy hiển thị đủ
+    kid = TestClient(env.server.app, base_url="https://testserver")
+    login(kid, *CHILD)
+    kid_report = kid.get(f"/reports/summary?child_id={env.child_id}").json()
+    assert kid_report["app_group_usage"] == report["app_group_usage"]
+    assert "Học tập" in env.server.get(f"/dashboard/policy?child_id={env.child_id}").text
+    env.close()

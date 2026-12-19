@@ -44,6 +44,7 @@ EVENT_TYPES = (
 COMMAND_ACTIONS = ("LOCK_NOW", "UNLOCK_NOW", "ADD_15_MIN", "WIPE_LOCAL_DATA")
 REQUEST_KINDS = ("extra_time", "false_positive")
 REQUEST_STATUSES = ("pending", "approved", "denied")
+REWARD_STATUSES = ("assigned", "submitted", "approved", "rejected")
 
 
 def utcnow() -> datetime:
@@ -74,6 +75,8 @@ class User(Base):
     )
     failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM (F5 2FA)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     children: Mapped[list["Child"]] = relationship(
@@ -201,6 +204,22 @@ class DailyUsage(Base):
     used_seconds: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class DailyAppGroupUsage(Base):
+    """Bộ đếm thời lượng độc lập theo từng nhóm ứng dụng (F1 NÊN CÓ: Học tập, Trò chơi...)."""
+
+    __tablename__ = "daily_app_group_usage"
+    __table_args__ = (
+        UniqueConstraint("device_id", "day", "group_id", name="uq_daily_group_usage_device_day_group"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    child_id: Mapped[str] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    day: Mapped[str] = mapped_column(String(10))
+    group_id: Mapped[str] = mapped_column(String(32))
+    used_seconds: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class ChildRequest(Base):
     """Yêu cầu của trẻ (NT3): 'Xin thêm giờ' hoặc 'Em nghĩ trang này bị chặn nhầm'."""
 
@@ -224,6 +243,25 @@ class ChildRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class RewardTask(Base):
+    """Nhiệm vụ thưởng giờ do phụ huynh giao cho trẻ (F1 CÓ THÌ TỐT)."""
+
+    __tablename__ = "reward_tasks"
+    __table_args__ = (CheckConstraint(f"status IN {REWARD_STATUSES}", name="ck_reward_status"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("task"))
+    child_id: Mapped[str] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
+    title_enc: Mapped[str] = mapped_column(Text)  # AES-GCM
+    reward_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    status: Mapped[str] = mapped_column(String(16), default="assigned")
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    child_note_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM
+    parent_note_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class PendingCommand(Base):
@@ -256,6 +294,8 @@ class AuditLog(Base):
     child_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
     old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
     new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entry_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
 
 
 class WebSession(Base):

@@ -6,6 +6,7 @@ OGK-Server dùng SQLite ở chế độ **WAL** (`PRAGMA journal_mode=WAL`, `for
 | Phiên bản | Tệp | Nội dung |
 | :--- | :--- | :--- |
 | 0001 | `0001_initial.sql` | 13 bảng: `users`, `children`, `devices`, `enroll_codes`, `device_tokens`, `policies`, `events` (7 trường F3 + `idempotency_key`), `daily_usage`, `child_requests`, `pending_commands`, `audit_logs`, `web_sessions`, `domain_categories` |
+| 0002 | `0002_app_group_usage.sql` | Thêm bảng `daily_app_group_usage` lưu bộ đếm độc lập theo nhóm ứng dụng (F1 NÊN CÓ) |
 
 ## Cách áp dụng
 ```powershell

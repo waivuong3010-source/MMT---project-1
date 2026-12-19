@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Bảo mật 2FA (TOTP) — OGK{% endblock %}
+{% block header_title %}Xác thực 2 Yếu tố TOTP (F5){% endblock %}
+
+{% block content %}
+<section class="card" style="margin-bottom: 1rem;">
+  <div class="card-header">
+    <div>
+      <h2>Trạng thái 2FA (RFC 6238 — TOTP)</h2>
+      <div class="muted">Bí mật TOTP được mã hóa <strong>AES-256-GCM</strong> trên máy chủ. Khi bật, mọi lần đăng nhập đều yêu cầu mã 6 chữ số từ ứng dụng Authenticator (không phụ thuộc Internet).</div>
+    </div>
+    <span class="badge {{ 'badge-online' if totp_enabled else 'badge-offline' }}">
+      <span class="dot"></span>{{ 'Đang bật 2FA' if totp_enabled else 'Chưa bật 2FA' }}
+    </span>
+  </div>
+
+  {% if not totp_enabled %}
+    <form method="post" action="/dashboard/security/totp/setup" style="margin-bottom: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <button type="submit" class="btn btn-primary">Tạo khóa bí mật TOTP mới</button>
+    </form>
+
+    {% if totp_setup_secret %}
+      <div class="alert alert-info">
+        <p style="margin:0 0 0.4rem;"><strong>Khóa Base32 (nhập vào ứng dụng Authenticator):</strong></p>
+        <div class="enroll-code-box" style="font-size:1.05rem; letter-spacing:0.12em;">{{ totp_setup_secret }}</div>
+        <p style="margin:0.65rem 0 0; font-size:0.8rem; word-break:break-all;">
+          <strong>URI <code>otpauth://</code>:</strong> <code>{{ totp_setup_uri }}</code>
+        </p>
+      </div>
+    {% endif %}
+
+    <form method="post" action="/dashboard/security/totp/enable" style="max-width: 360px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-group">
+        <label for="enable_totp_code">Nhập mã 6 chữ số để kích hoạt</label>
+        <input id="enable_totp_code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="123456" />
+      </div>
+      <button type="submit" class="btn btn-success">Xác nhận &amp; Bật 2FA</button>
+    </form>
+  {% else %}
+    <form method="post" action="/dashboard/security/totp/disable" style="max-width: 380px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-group">
+        <label for="disable_password">Mật khẩu hiện tại</label>
+        <input id="disable_password" name="password" type="password" required autocomplete="current-password" />
+      </div>
+      <div class="form-group">
+        <label for="disable_totp_code">Mã 6 chữ số từ ứng dụng Authenticator</label>
+        <input id="disable_totp_code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="123456" />
+      </div>
+      <button type="submit" class="btn btn-danger">Tắt 2FA</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

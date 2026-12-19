@@ -68,7 +68,12 @@ class AgentStatus:
     in_grace_period: bool = False
     grace_seconds_left: int = 0
     is_locked: bool = False
+    parent_paused: bool = False
+    parent_pause_until: Optional[str] = None
+    reward_bonus_minutes: int = 0
     online: bool = True
+    app_group_usage: List[Dict[str, Any]] = field(default_factory=list)
+    system_notifications: List[Dict[str, str]] = field(default_factory=list)
     pending_block_events: List[Dict[str, Any]] = field(default_factory=list)
     parent_responses: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -89,10 +94,11 @@ class AgentStatus:
         is_locked = bool(data.get("is_locked", data.get("should_lock", False)))
 
         pending_blocks = list(data.get("pending_block_events", []))
-        if not pending_blocks:
-            for notif in data.get("notifications", []):
-                kind = str(notif.get("kind", ""))
-                if kind in ("blocked_app", "blocked_domain"):
+        system_notifications: List[Dict[str, str]] = []
+        for notif in data.get("notifications", []):
+            kind = str(notif.get("kind", ""))
+            if kind in ("blocked_app", "blocked_domain"):
+                if not data.get("pending_block_events"):
                     pending_blocks.append(
                         {
                             "type": kind,
@@ -101,6 +107,14 @@ class AgentStatus:
                             "policy_id": str(data.get("policy_id", "pol_v1")),
                         }
                     )
+            else:
+                system_notifications.append(
+                    {
+                        "kind": kind,
+                        "title": str(notif.get("title", "OGK")),
+                        "message": str(notif.get("message", "")),
+                    }
+                )
 
         return cls(
             child_name=str(data.get("child_name", "Em")),
@@ -112,7 +126,12 @@ class AgentStatus:
             in_grace_period=in_grace,
             grace_seconds_left=grace_sec,
             is_locked=is_locked,
+            parent_paused=bool(data.get("parent_paused", False)),
+            parent_pause_until=data.get("parent_pause_until"),
+            reward_bonus_minutes=int(data.get("reward_bonus_minutes", 0)),
             online=bool(data.get("online", True)),
+            app_group_usage=list(data.get("app_group_usage", [])),
+            system_notifications=system_notifications,
             pending_block_events=pending_blocks,
             parent_responses=list(data.get("parent_responses", [])),
         )
@@ -186,7 +205,7 @@ class QuotaWarningTracker:
             )
             return alerts
 
-        if status.is_locked:
+        if status.is_locked or status.parent_paused:
             return alerts
 
         # Chỉ phát ngưỡng nhỏ nhất phù hợp mà chưa phát để tránh spam 3 popup cùng lúc
@@ -240,6 +259,14 @@ class BaseIPCClient(abc.ABC):
     @abc.abstractmethod
     def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> Dict[str, Any]:
         """Gửi yêu cầu gỡ cài đặt hợp pháp có xác thực mật khẩu phụ huynh."""
+
+    def get_rewards(self) -> Dict[str, Any]:
+        """Lấy danh sách nhiệm vụ thưởng giờ của trẻ (F1 CÓ THÌ TỐT)."""
+        return {"ok": True, "tasks": []}
+
+    def submit_reward_done(self, task_id: str, note: str = "") -> Dict[str, Any]:
+        """Báo hoàn thành nhiệm vụ thưởng giờ (F1 CÓ THÌ TỐT)."""
+        return {"ok": False, "error": "Chưa hỗ trợ trên kênh IPC này."}
 
 
 class LocalHttpIPCClient(BaseIPCClient):
@@ -344,6 +371,16 @@ class LocalHttpIPCClient(BaseIPCClient):
             },
         )
 
+    def get_rewards(self) -> Dict[str, Any]:
+        return self._request("GET", "/ipc/rewards")
+
+    def submit_reward_done(self, task_id: str, note: str = "") -> Dict[str, Any]:
+        return self._request(
+            "POST",
+            "/ipc/rewards/submit",
+            {"task_id": task_id.strip(), "note": note.strip()},
+        )
+
 
 class MockIPCClient(BaseIPCClient):
     """IPC giả lập phục vụ chạy thử độc lập, demo UI và unit test khi chưa có Service."""
@@ -409,6 +446,10 @@ class MockIPCClient(BaseIPCClient):
             "used_minutes": self.status.used_minutes,
             "quota_minutes": self.status.quota_minutes,
             "remaining_minutes": self.status.remaining_minutes,
+            "app_group_usage": self.status.app_group_usage or [
+                {"group_id": "study", "label": "Học tập", "used_minutes": 20, "limit_minutes": None},
+                {"group_id": "games", "label": "Trò chơi", "used_minutes": 15, "limit_minutes": 45},
+            ],
             "top_apps": [
                 {"subject": "msedge.exe", "minutes": 25},
                 {"subject": "scratch.exe", "minutes": 15},
@@ -444,6 +485,30 @@ class MockIPCClient(BaseIPCClient):
         }
         self.uninstall_events.append(event)
         return {"ok": True, "event": event}
+
+    def get_rewards(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "tasks": [
+                {
+                    "id": "task_demo_1",
+                    "title": "Hoàn thành 5 bài Toán trên OLM",
+                    "reward_minutes": 15,
+                    "status": "assigned",
+                }
+            ],
+        }
+
+    def submit_reward_done(self, task_id: str, note: str = "") -> Dict[str, Any]:
+        req = {
+            "id": task_id,
+            "kind": "reward_submit",
+            "note": note.strip(),
+            "status": "submitted",
+            "ts": datetime.now(timezone.utc).isoformat(),
+        }
+        self.submitted_requests.append(req)
+        return {"ok": True, "task": req}
 
 
 def create_tray_icon_image(size: int = 64) -> Any:
@@ -552,6 +617,13 @@ class OGKTrayApp:
             self.notify("Phản hồi từ Ba/Mẹ", msg)
             emitted.append({"kind": "parent_response", "response": resp})
 
+        # 4. Thông báo hệ thống khác (cảnh báo nhóm ứng dụng, chống đổi DNS/giờ)
+        for notif in status.system_notifications:
+            if notif.get("kind") == "quota_warning" and "máy sẽ tự khóa" in notif.get("message", "").lower():
+                continue  # Đã xử lý bởi QuotaWarningTracker
+            self.notify(notif.get("title", "OGK"), notif.get("message", ""))
+            emitted.append({"kind": notif.get("kind", "system"), "notification": notif})
+
         return emitted
 
     # --- Các hộp thoại Tkinter chạy trên luồng giao diện ---
@@ -599,9 +671,19 @@ class OGKTrayApp:
             f"Thời gian hôm nay: đã dùng {data.get('used_minutes', 0)} / {data.get('quota_minutes', 0)} phút "
             f"(còn {data.get('remaining_minutes', 0)} phút).",
             f"Số lần bị chặn hôm nay: {data.get('blocked_count', 0)}",
+        ]
+        groups = data.get("app_group_usage", [])
+        if groups:
+            lines.append("")
+            lines.append("--- Ngân sách theo nhóm ứng dụng (F1) ---")
+            for grp in groups:
+                lim = grp.get("limit_minutes")
+                lim_txt = "Không giới hạn" if lim is None else f"{lim} phút"
+                lines.append(f"  • {grp.get('label', grp.get('group_id'))}: {grp.get('used_minutes', 0)} / {lim_txt}")
+        lines.extend([
             "",
             "--- Ứng dụng em đã mở ---",
-        ]
+        ])
         for app in data.get("top_apps", []):
             lines.append(f"  • {app['subject']}: {app['minutes']} phút")
         lines.append("")
@@ -624,6 +706,46 @@ class OGKTrayApp:
             txt.configure(state=tk.DISABLED)
             txt.pack(fill=tk.BOTH, expand=True)
             tk.Button(win, text="Đóng", command=root.quit, padx=16, pady=6).pack(pady=8)
+            win.protocol("WM_DELETE_WINDOW", root.quit)
+
+        self._run_tk_dialog(build)
+
+    def open_rewards_window(self) -> None:  # pragma: no cover - GUI
+        """Cửa sổ nhiệm vụ thưởng giờ cho trẻ (F1 CÓ THÌ TỐT)."""
+        import tkinter as tk
+        from tkinter import messagebox
+
+        data = self.ipc.get_rewards()
+        tasks = data.get("tasks", [])
+
+        def build(root: Any) -> None:
+            win = tk.Toplevel(root)
+            win.title("OGK — Nhiệm vụ thưởng giờ của em")
+            win.geometry("500x360")
+            tk.Label(win, text="Hoàn thành nhiệm vụ để nhận thêm giờ chơi nhé!", font=("Segoe UI", 10, "bold")).pack(pady=(12, 6))
+            if not tasks:
+                tk.Label(win, text="Hiện chưa có nhiệm vụ nào.").pack(pady=16)
+            for t in tasks:
+                row = tk.Frame(win, bd=1, relief=tk.GROOVE, padx=8, pady=6)
+                row.pack(fill=tk.X, padx=12, pady=4)
+                tk.Label(
+                    row,
+                    text=f"{t.get('title', '')} (+{t.get('reward_minutes', 0)} phút) [{t.get('status', '')}]",
+                    anchor="w",
+                ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+                if t.get("status") == "assigned":
+                    tid = str(t.get("id", ""))
+
+                    def _mark(task_id: str = tid) -> None:
+                        res = self.ipc.submit_reward_done(task_id, "Con đã làm xong ạ!")
+                        if res.get("ok"):
+                            messagebox.showinfo("Đã gửi", "Đã báo Ba/Mẹ duyệt nhiệm vụ!", parent=win)
+                        else:
+                            messagebox.showwarning("Lỗi", str(res.get("error", "Không gửi được")), parent=win)
+                        root.quit()
+
+                    tk.Button(row, text="Đã xong!", command=_mark, bg="#16a34a", fg="white", padx=10).pack(side=tk.RIGHT)
+            tk.Button(win, text="Đóng", command=root.quit, padx=14, pady=5).pack(pady=10)
             win.protocol("WM_DELETE_WINDOW", root.quit)
 
         self._run_tk_dialog(build)
@@ -788,12 +910,15 @@ class OGKTrayApp:
             raise RuntimeError("Thiếu thư viện pystray/Pillow để hiển thị khay hệ thống.") from exc
 
         def status_label(_: Any) -> str:
+            if self.last_status.parent_paused:
+                return f"Ba/Mẹ đang tạm nghỉ kiểm soát (đến {self.last_status.parent_pause_until or '2h'})"
             return f"Còn lại hôm nay: {self.last_status.remaining_minutes}/{self.last_status.quota_minutes} phút"
 
         menu = Menu(
             MenuItem(status_label, None, enabled=False),
             Menu.SEPARATOR,
             MenuItem("Hôm nay em đã dùng gì? (NT5)", lambda icon, item: threading.Thread(target=self.open_today_usage_window, daemon=True).start()),
+            MenuItem("Nhiệm vụ thưởng giờ (F1)", lambda icon, item: threading.Thread(target=self.open_rewards_window, daemon=True).start()),
             MenuItem("Ứng dụng này ghi nhận gì về em? (NT1)", lambda icon, item: threading.Thread(target=self.open_privacy_window, daemon=True).start()),
             Menu.SEPARATOR,
             MenuItem("Xin thêm giờ (NT3)", lambda icon, item: threading.Thread(target=self.open_extra_time_dialog, daemon=True).start()),

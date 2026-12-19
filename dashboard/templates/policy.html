@@ -6,6 +6,7 @@
 <form method="post" action="/dashboard/policy">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
   <input type="hidden" name="child_id" value="{{ selected_child.child_id }}" />
+  <input type="hidden" name="app_group_budgets_submitted" value="1" />
 
   <div class="card" style="margin-bottom: 1rem;">
     <div class="card-header">
@@ -26,11 +27,11 @@
       </div>
       <div class="form-group">
         <label for="daily_quota_weekday_min">Hạn mức ngày thường (phút)</label>
-        <input id="daily_quota_weekday_min" name="daily_quota_weekday_min" type="number" min="15" max="480" value="{{ policy.daily_quota_weekday_min }}" />
+        <input id="daily_quota_weekday_min" name="daily_quota_weekday_min" type="number" min="0" max="1440" value="{{ policy.daily_quota_weekday_min }}" />
       </div>
       <div class="form-group">
         <label for="daily_quota_weekend_min">Hạn mức cuối tuần (phút)</label>
-        <input id="daily_quota_weekend_min" name="daily_quota_weekend_min" type="number" min="15" max="480" value="{{ policy.daily_quota_weekend_min }}" />
+        <input id="daily_quota_weekend_min" name="daily_quota_weekend_min" type="number" min="0" max="1440" value="{{ policy.daily_quota_weekend_min }}" />
       </div>
     </div>
   </div>
@@ -60,6 +61,7 @@
           ('social', 'Mạng xã hội'),
           ('games', 'Trò chơi trực tuyến'),
           ('entertainment', 'Giải trí / Video'),
+          ('uncategorized', 'Trang chưa phân loại'),
           ('gambling_sim', 'Cờ bạc / Cá cược (mô phỏng)'),
           ('doh_bypass', 'Điểm cuối DoH vượt rào')
         ] %}
@@ -77,11 +79,31 @@
           <input type="checkbox" name="safesearch_enforced" value="1" {{ 'checked' if policy.safesearch_enforced else '' }} />
           <span>Cưỡng chế SafeSearch qua DNS (<code>forcesafesearch</code>)</span>
         </label>
+        <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.4rem;">
+          <input type="checkbox" name="lock_manual_dns" value="1" {{ 'checked' if policy.get('lock_manual_dns', True) else '' }} />
+          <span>Khóa cấu hình DNS thủ công &amp; chặn vượt rào cổng <code>53</code> (F2)</span>
+        </label>
+        <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.4rem;">
+          <input type="checkbox" name="eye_break_enabled" value="1" {{ 'checked' if policy.get('eye_break_enabled', True) else '' }} />
+          <span>Gợi ý nghỉ mắt theo quy tắc <strong>20-20-20</strong> mỗi 20 phút (F3)</span>
+        </label>
       </div>
 
       <div class="form-group">
         <label for="custom_blocked_domains">Tên miền chặn thêm (mỗi dòng 1 tên miền)</label>
         <textarea id="custom_blocked_domains" name="custom_blocked_domains" rows="3">{{ policy.custom_blocked_domains | join('\n') }}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="blocked_url_paths">Chặn theo đường dẫn URL (HTTP/HTTPS Proxy cục bộ F2)</label>
+        <textarea id="blocked_url_paths" name="blocked_url_paths" rows="2" placeholder="vd: youtube.com/shorts">{{ policy.get('blocked_url_paths', []) | join('\n') }}</textarea>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Dạng <code>tenmien.com/duong-dan</code>. Khi chặn chỉ lưu tên miền cấp 2 (NT2), không lưu URL đầy đủ.</div>
+      </div>
+
+      <div class="form-group">
+        <label for="allowed_domains">Tên miền cho phép / ngoại lệ (mỗi dòng 1 tên miền)</label>
+        <textarea id="allowed_domains" name="allowed_domains" rows="2" placeholder="vd: scratch.mit.edu">{{ policy.get('allowed_domains', []) | join('\n') }}</textarea>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Ưu tiên hơn danh mục chặn; lưu sẽ tự gỡ tên miền trùng khỏi danh sách chặn thêm.</div>
       </div>
 
       <div class="alert alert-info" style="margin-bottom: 0;">
@@ -95,7 +117,11 @@
       <p class="muted" style="margin-top:0;">Mỗi dòng dạng <code>ten_file.exe|sha256_hex</code> để chống đổi tên <code>.exe</code>.</p>
       <div class="form-group">
         <label for="blocked_apps_text">Danh sách ứng dụng chặn</label>
-        <textarea id="blocked_apps_text" name="blocked_apps_text" rows="5">{% for app in policy.blocked_apps %}{{ app.name }}|{{ app.sha256 }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea>
+        <textarea id="blocked_apps_text" name="blocked_apps_text" rows="4">{% for app in policy.blocked_apps %}{{ app.name }}|{{ app.sha256 }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea>
+      </div>
+      <div class="form-group">
+        <label for="allowed_apps_text">Danh sách ứng dụng cho phép / ngoại lệ</label>
+        <textarea id="allowed_apps_text" name="allowed_apps_text" rows="3" placeholder="ten_file.exe hoặc ten_file.exe|sha256_hex">{% for app in policy.get('allowed_apps', []) %}{{ app.name }}{% if app.sha256 %}|{{ app.sha256 }}{% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea>
       </div>
       <div class="grid grid-2">
         <div class="form-group">
@@ -111,6 +137,62 @@
         </div>
       </div>
     </section>
+  </div>
+
+  <div class="card" style="margin-bottom: 1rem;">
+    {% set ns = namespace(study=None, games=None) %}
+    {% for grp in policy.get('app_group_budgets', []) %}
+      {% if grp.group_id == 'study' %}{% set ns.study = grp %}{% endif %}
+      {% if grp.group_id == 'games' %}{% set ns.games = grp %}{% endif %}
+    {% endfor %}
+    <div class="card-header">
+      <div>
+        <h3>Ngân sách Thời gian theo Nhóm Ứng dụng (F1 — Hai bộ đếm độc lập)</h3>
+        <div class="muted">Ví dụ: Học tập không giới hạn (để trống hạn mức) và Trò chơi giới hạn 45 phút/ngày. Hỗ trợ <code>ten.exe</code> hoặc <code>ten.exe|sha256</code>.</div>
+      </div>
+    </div>
+    <div class="grid grid-2">
+      <div style="padding:0.75rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+        <h4 style="margin:0 0 0.5rem 0;">Nhóm Học tập (<code>study</code>)</h4>
+        <div class="form-group">
+          <label for="study_limit_min">Hạn mức phút/ngày (để trống = không giới hạn)</label>
+          <input id="study_limit_min" name="study_limit_min" type="number" min="1" max="1440"
+            value="{{ ns.study.daily_limit_min if ns.study and ns.study.daily_limit_min is not none else '' }}"
+            placeholder="Không giới hạn" />
+        </div>
+        <div class="form-group">
+          <label style="display:flex; align-items:center; gap:0.5rem; font-weight:400;">
+            <input type="checkbox" name="study_exempt" value="1"
+              {{ 'checked' if (not ns.study) or ns.study.get('exempt_from_daily_quota', True) else '' }} />
+            <span>Miễn trừ khỏi hạn mức ngày chung (không khóa máy khi đang học)</span>
+          </label>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="study_apps_text">Danh sách ứng dụng Học tập</label>
+          <textarea id="study_apps_text" name="study_apps_text" rows="3" placeholder="scratch.exe&#10;geogebra.exe&#10;winword.exe">{% if ns.study %}{% for app in ns.study.get('apps', []) %}{{ app.name }}{% if app.sha256 %}|{{ app.sha256 }}{% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}{% endif %}</textarea>
+        </div>
+      </div>
+      <div style="padding:0.75rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+        <h4 style="margin:0 0 0.5rem 0;">Nhóm Trò chơi (<code>games</code>)</h4>
+        <div class="form-group">
+          <label for="games_limit_min">Hạn mức phút/ngày (để trống = không giới hạn)</label>
+          <input id="games_limit_min" name="games_limit_min" type="number" min="1" max="1440"
+            value="{{ ns.games.daily_limit_min if ns.games and ns.games.daily_limit_min is not none else (45 if not ns.games else '') }}"
+            placeholder="45" />
+        </div>
+        <div class="form-group">
+          <label style="display:flex; align-items:center; gap:0.5rem; font-weight:400;">
+            <input type="checkbox" name="games_exempt" value="1"
+              {{ 'checked' if ns.games and ns.games.get('exempt_from_daily_quota', False) else '' }} />
+            <span>Miễn trừ khỏi hạn mức ngày chung</span>
+          </label>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="games_apps_text">Danh sách ứng dụng Trò chơi</label>
+          <textarea id="games_apps_text" name="games_apps_text" rows="3" placeholder="robloxplayerbeta.exe&#10;game_demo.exe|sha256...">{% if ns.games %}{% for app in ns.games.get('apps', []) %}{{ app.name }}{% if app.sha256 %}|{{ app.sha256 }}{% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}{% endif %}</textarea>
+        </div>
+      </div>
+    </div>
   </div>
 
   <button type="submit" class="btn btn-primary">Lưu Chính sách &amp; Phát hành (Ký HMAC)</button>

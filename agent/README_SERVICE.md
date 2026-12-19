@@ -43,7 +43,7 @@ python src\service.py install
 sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
 python src\service.py start
 ```
-- Trỏ DNS giao diện mạng (Wi-Fi/Ethernet) về `127.0.0.1` khi kiểm thử DNS Proxy thực tế (hoặc cấu hình khôi phục DHCP khi dừng test).
+- Trỏ DNS giao diện mạng (Wi-Fi/Ethernet) về `127.0.0.1` khi kiểm thử DNS Proxy thực tế (hoặc cấu hình khôi phục DHCP khi dừng test). Khi chạy ở chế độ Windows Service (`LocalSystem`), `NetworkDnsGuard` (`OGK_ENABLE_NETWORK_DNS_GUARD=1`) tự sao lưu DNS gốc, khóa DNS card mạng về `127.0.0.1` và bật bộ lọc WFP động chặn truy vấn trực tiếp cổng `53`/`853` từ tiến trình khác, rồi hoàn nguyên DNS ban đầu khi Service dừng sạch.
 - *(Gỡ cài đặt khi test: `python src\service.py stop` → `python src\service.py remove`).*
 
 ### Chạy thử nhanh ở chế độ Console (không cần cài Windows Service)

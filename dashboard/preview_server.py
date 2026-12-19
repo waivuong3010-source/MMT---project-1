@@ -170,6 +170,31 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self._redirect("/login")
             return
 
+        if path == "/dashboard/children":
+            name = str(flat.get("display_name", "")).strip()[:60]
+            age_group = str(flat.get("age_group", "6-11"))
+            if not name or age_group not in ("6-11", "12-15"):
+                STATE["flash_message"] = "Cần tên trẻ và nhóm tuổi hợp lệ."
+                STATE["flash_level"] = "danger"
+                self._redirect("/dashboard")
+                return
+            new_child = {
+                "child_id": f"child_{len(STATE['children']) + 1:02d}",
+                "owner_id": "parent_01",
+                "name": name,
+                "age_group": age_group,
+                "used_minutes": 0,
+                "quota_minutes": 90 if age_group == "6-11" else 120,
+                "remaining_minutes": 90 if age_group == "6-11" else 120,
+            }
+            STATE["children"].append(new_child)
+            STATE["selected_child"] = new_child
+            STATE["selected_child_id"] = new_child["child_id"]
+            STATE["flash_message"] = f"Đã tạo hồ sơ {name}."
+            STATE["flash_level"] = "success"
+            self._redirect(f"/dashboard?child_id={new_child['child_id']}")
+            return
+
         if path == "/dashboard/enroll/code":
             import secrets
             STATE["enroll_code"] = secrets.token_hex(4).upper()

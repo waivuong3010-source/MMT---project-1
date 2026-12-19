@@ -16,14 +16,16 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import AuditLog, User
-from app.security import AuthContext, get_owned_child, owned_child_ids, require_auth
-from app.services import serialize_audit
+from app.security import AuthContext, get_owned_child, owned_child_ids, require_auth, require_roles
+from app.services import serialize_audit, verify_audit_chain
 
 router = APIRouter(tags=["audit"])
 
 # Hành động hiển thị cho trẻ: thay đổi luật & quyết định của phụ huynh (không cần login/logout)
 CHILD_VISIBLE_PREFIXES = (
     "policy_update",
+    "parent_pause_",
+    "reward_task_",
     "command_",
     "request_",
     "device_",
@@ -63,3 +65,12 @@ def list_audit(
         for r in out:
             r["ip"] = None  # trẻ thấy ai/lúc nào/đổi gì, không cần IP của phụ huynh
     return {"audit_logs": out}
+
+
+@router.get("/audit/verify")
+def verify_audit(
+    _ctx: AuthContext = Depends(require_roles("parent", "admin")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Kiểm chứng tính toàn vẹn chuỗi băm SHA-256 của bảng audit_logs (F5)."""
+    return verify_audit_chain(db)

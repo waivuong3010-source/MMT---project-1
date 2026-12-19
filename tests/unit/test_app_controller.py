@@ -104,3 +104,65 @@ def test_foreground_app_tracker_logs_app_stop_duration(tmp_path: Path) -> None:
         ("app_stop", "scratch.exe", 20),
     ]
     store.close()
+
+
+def test_app_controller_blocks_only_exhausted_group_and_keeps_study_running(tmp_path: Path) -> None:
+    game_exe = tmp_path / "roblox_renamed.exe"
+    game_exe.write_bytes(b"game-binary-v1")
+    game_sha = hashlib.sha256(b"game-binary-v1").hexdigest()
+
+    study_exe = tmp_path / "scratch.exe"
+    study_exe.write_bytes(b"study-binary-v1")
+
+    store = LocalStore(tmp_path / "grp_enf.db")
+    store.set_state("device_id", "dev_01")
+    store.set_state("child_id", "child_01")
+    enforcer = PolicyEnforcer(store, SECRET)
+
+    pol = {
+        "policy_id": "pol_grp",
+        "policy_version": 1,
+        "child_id": "child_01",
+        "app_group_budgets": [
+            {
+                "group_id": "study",
+                "label": "Học tập",
+                "daily_limit_min": None,
+                "exempt_from_daily_quota": True,
+                "apps": [{"name": "scratch.exe", "sha256": ""}],
+            },
+            {
+                "group_id": "games",
+                "label": "Trò chơi",
+                "daily_limit_min": 45,
+                "exempt_from_daily_quota": False,
+                "apps": [{"name": "roblox.exe", "sha256": game_sha}],
+            },
+        ],
+    }
+    pol["signature_hmac"] = compute_policy_hmac(pol, SECRET)
+    assert enforcer.apply_policy(pol) is True
+
+    notices: list[tuple[str, str]] = []
+    controller = AppController(store, enforcer, on_block=lambda n, r: notices.append((n, r)))
+    p_game = FakeProc(201, "roblox_renamed.exe", str(game_exe))
+    p_study = FakeProc(202, "scratch.exe", str(study_exe))
+
+    hits = controller.scan_and_enforce(
+        process_iter_fn=lambda attrs: [p_game, p_study],
+        exhausted_groups={
+            "games": {
+                "group_id": "games",
+                "label": "Trò chơi",
+                "limit_minutes": 45,
+                "used_minutes": 45,
+            }
+        },
+    )
+    assert len(hits) == 1
+    assert hits[0][1] == "roblox_renamed.exe"
+    assert "Trò chơi" in hits[0][2] and "45 phút" in hits[0][2]
+    assert p_game.terminated is True
+    assert p_study.terminated is False
+    assert len(notices) == 1
+    store.close()

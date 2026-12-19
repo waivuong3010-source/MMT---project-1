@@ -8,11 +8,13 @@ import hmac
 import json
 import os
 import secrets
+import struct
 import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -402,3 +404,53 @@ def revoke_device_tokens(db: Session, device_id: str) -> int:
 
 def iso(dt: datetime | None) -> str | None:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
+
+
+# ---------------------------------------------------------------------------
+# Xác thực 2 yếu tố TOTP (RFC 6238 — thuần stdlib, không cần cài thêm thư viện)
+# ---------------------------------------------------------------------------
+def generate_totp_secret(nbytes: int = 20) -> str:
+    """Sinh bí mật TOTP Base32 không padding (160-bit theo khuyến nghị RFC 6238)."""
+    return base64.b32encode(secrets.token_bytes(nbytes)).decode("ascii").rstrip("=")
+
+
+def totp_code(
+    secret_b32: str,
+    for_time: float | None = None,
+    step: int = 30,
+    digits: int = 6,
+) -> str:
+    """Tính mã TOTP 6 chữ số (HMAC-SHA1, chu kỳ 30 giây)."""
+    norm = secret_b32.strip().replace(" ", "").upper()
+    padded = norm + "=" * (-len(norm) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    ts = time.time() if for_time is None else float(for_time)
+    counter = int(ts // step)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % (10**digits)
+    return str(code_int).zfill(digits)
+
+
+def verify_totp_code(
+    secret_b32: str,
+    code: str,
+    window: int = 1,
+    for_time: float | None = None,
+    step: int = 30,
+) -> bool:
+    """Xác minh mã TOTP (so sánh hằng thời gian, chấp nhận lệch ±window chu kỳ 30s)."""
+    cleaned = str(code or "").strip().replace(" ", "")
+    if not cleaned.isdigit() or len(cleaned) != 6:
+        return False
+    ts = time.time() if for_time is None else float(for_time)
+    for delta in range(-window, window + 1):
+        expected = totp_code(secret_b32, for_time=ts + delta * step, step=step)
+        if tokens_equal(cleaned, expected):
+            return True
+    return False
+
+
+def build_otpauth_uri(secret_b32: str, username: str, issuer: str = "OGK") -> str:
+    label = quote(f"{issuer}:{username}")
+    return f"otpauth://totp/{label}?secret={secret_b32}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"

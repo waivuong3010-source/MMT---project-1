@@ -62,8 +62,20 @@
 
 <section class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
-    <h3>Nhật ký Kiểm toán — Audit Log (NT5)</h3>
-    <span class="badge badge-child">Trẻ cũng xem được</span>
+    <div>
+      <h3>Nhật ký Kiểm toán — Audit Log (NT5)</h3>
+      {% if audit_chain_status %}
+        <div class="muted" style="font-size:0.8rem; margin-top:0.2rem;">{{ audit_chain_status.reason }}</div>
+      {% endif %}
+    </div>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      {% if audit_chain_status %}
+        <span class="badge {{ 'badge-online' if audit_chain_status.valid else 'badge-offline' }}">
+          {{ 'Hash Chain hợp lệ' if audit_chain_status.valid else 'Hash Chain lỗi!' }}
+        </span>
+      {% endif %}
+      <span class="badge badge-child">Trẻ cũng xem được</span>
+    </div>
   </div>
   <div class="table-wrap">
     <table>

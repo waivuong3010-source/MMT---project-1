@@ -25,15 +25,19 @@ Server **từ chối** (HTTP 422) mọi trường ngoài danh sách trên (ví d
 
 | Dữ liệu | Mục đích | Thời hạn lưu | Ai được xem? | Bảo vệ |
 | :--- | :--- | :--- | :--- | :--- |
-| Tên đăng nhập, băm mật khẩu phụ huynh | Đăng nhập dashboard | Đến khi xóa tài khoản | Không ai đọc được mật khẩu | Argon2id; khóa 15 phút sau 5 lần sai |
+| Tên đăng nhập, băm mật khẩu phụ huynh & bí mật TOTP (`totp_secret_enc`) | Đăng nhập dashboard & xác thực 2 yếu tố (F5) | Đến khi xóa tài khoản / tắt 2FA | Không ai đọc được mật khẩu | Argon2id; khóa 15 phút sau 5 lần sai; bí mật TOTP mã hóa **AES-256-GCM** (AAD `user.totp`) |
+| Nhiệm vụ thưởng giờ (`reward_tasks`: tiêu đề, phút thưởng, lời nhắn) | Cơ chế thưởng giờ khi hoàn thành nhiệm vụ (F1) | 90 ngày (tự xóa) hoặc khi bấm *Xóa toàn bộ* | Phụ huynh, Trẻ (`child-view`), Admin | Tiêu đề & lời nhắn mã hóa **AES-256-GCM** (`reward.*`) |
+| Quy tắc lọc đường dẫn URL (`blocked_url_paths`) | Proxy HTTP/HTTPS cục bộ chặn đường dẫn cụ thể (F2) | Bản chính sách hiện hành | Phụ huynh, Trẻ (NT5) | **Không** lưu URL/path bị truy cập vào `events` — vẫn chỉ ghi tên miền cấp hai (NT2) |
+| Trạng thái tạm nghỉ 2 giờ (`parent_pause_until`) & nhắc nghỉ mắt (`eye_break_enabled`) | Tạm dừng kiểm soát minh bạch (F4) & nhắc 20-20-20 (F3) | Bản chính sách hiện hành | Phụ huynh, Trẻ (NT1, NT5) | Ký HMAC; hiển thị rõ trên `child-view` và Tray UI khi đang tạm nghỉ |
 | Tên hiển thị của trẻ (`display_name_enc`) | Phân biệt các con trên dashboard | Đến khi xóa hồ sơ | Phụ huynh, Trẻ | **AES-256-GCM**; không cần họ tên đầy đủ, ngày sinh, trường học |
 | Nhóm tuổi (`age_group`) | Chọn chính sách mặc định (6–11…) | Đến khi xóa hồ sơ | Phụ huynh, Trẻ | Chỉ nhóm tuổi, không lưu ngày sinh |
 | Thiết bị: tên máy, băm fingerprint, mốc ghép đôi, người & IP đồng ý | Xác thực máy; **bằng chứng sự đồng ý của cha mẹ** (NĐ 13/2023) | Đến khi gỡ thiết bị/xóa hồ sơ | Phụ huynh, Admin | Fingerprint chỉ lưu HMAC-SHA256 + pepper |
 | Trạng thái heartbeat (giờ đã dùng hôm nay, đang khóa, lệch đồng hồ) | Hiển thị thời gian còn lại, phát hiện chỉnh giờ (M6) | Ghi đè mỗi 60 s | Phụ huynh, Trẻ | — |
 | Tổng thời lượng theo ngày (`daily_usage`) | Biểu đồ ngày/tuần | 90 ngày | Phụ huynh, Trẻ | Số liệu tổng hợp, không phải dữ liệu thô |
+| Tổng thời lượng theo nhóm ứng dụng (`daily_app_group_usage`) | Bộ đếm độc lập Học tập / Trò chơi (F1 NÊN CÓ) | 90 ngày | Phụ huynh, Trẻ | Chỉ lưu `group_id` và tổng giây, không lưu tiêu đề cửa sổ |
 | Yêu cầu của trẻ: loại, số phút, tên miền, **lý do**, phản hồi | NT3 — trẻ có tiếng nói, phụ huynh trả lời | 90 ngày | Phụ huynh, Trẻ | Lý do & lời nhắn **AES-256-GCM**; giới hạn 300 ký tự |
 | Chính sách (quota, lịch, danh sách chặn) | Thực thi luật trên máy trẻ | Bản hiện hành | Phụ huynh, Trẻ (NT5) | Ký HMAC-SHA256, có phiên bản |
-| Nhật ký kiểm toán (ai, lúc nào, IP, cũ → mới) | Minh bạch & chống chối bỏ (F4, NT5) | **365 ngày** (dài hơn sự kiện vì ghi hành động của *phụ huynh*) | Phụ huynh; Trẻ (không thấy IP); Admin | Không ghi mật khẩu/token |
+| Nhật ký kiểm toán (ai, lúc nào, IP, cũ → mới, `prev_hash`, `entry_hash`) | Minh bạch & chống chối bỏ, nối chuỗi băm SHA-256 (F4, F5, NT5) | **365 ngày** (dài hơn sự kiện vì ghi hành động của *phụ huynh*) | Phụ huynh; Trẻ (không thấy IP); Admin | Không ghi mật khẩu/token/bí mật TOTP; kiểm chứng toàn vẹn qua `GET /audit/verify` |
 | Phiên đăng nhập, token thiết bị, mã ghép đôi | Xác thực | Tự xóa khi hết hạn (12 giờ / 15 phút–30 ngày / 10 phút) | Không ai | Chỉ lưu SHA-256 / HMAC |
 
 ### Dữ liệu CAM KẾT KHÔNG THU THẬP

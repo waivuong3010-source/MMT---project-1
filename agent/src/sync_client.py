@@ -194,6 +194,7 @@ class SyncClient:
         used_seconds_today: int,
         is_locked: bool,
         usage_day: str | None = None,
+        app_group_usage: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """Gửi heartbeat 60s/lần; tự động kéo policy mới nếu lệch version."""
         payload: dict[str, Any] = {
@@ -205,6 +206,8 @@ class SyncClient:
         }
         if usage_day:
             payload["usage_day"] = usage_day
+        if app_group_usage:
+            payload["app_group_usage"] = {str(k): int(v) for k, v in app_group_usage.items()}
 
         resp = self._request("POST", "/heartbeat", json=payload)
         data = resp.json()
@@ -265,6 +268,16 @@ class SyncClient:
     def list_child_requests(self) -> list[dict[str, Any]]:
         """Alias tương thích cho list_device_requests()."""
         return self.list_device_requests()
+
+    def list_device_rewards(self) -> list[dict[str, Any]]:
+        """Lấy danh sách nhiệm vụ thưởng giờ của trẻ (F1 CÓ THÌ TỐT)."""
+        resp = self._request("GET", "/device/rewards")
+        return list(resp.json().get("tasks", []))
+
+    def submit_device_reward(self, task_id: str, note: str = "") -> dict[str, Any]:
+        """Báo phụ huynh rằng trẻ đã hoàn thành nhiệm vụ thưởng giờ (F1 CÓ THÌ TỐT)."""
+        resp = self._request("POST", f"/device/rewards/{task_id}/submit", json={"note": note[:300]})
+        return resp.json()
 
     def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> dict[str, Any]:
         """Xác thực mật khẩu phụ huynh với Server trước khi gỡ cài đặt hợp pháp (F4)."""

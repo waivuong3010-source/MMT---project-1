@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ from app.models import (
     AuditLog,
     Child,
     ChildRequest,
+    DailyAppGroupUsage,
     DailyUsage,
     Device,
     DeviceToken,
@@ -29,6 +31,7 @@ from app.models import (
     Event,
     PendingCommand,
     Policy,
+    RewardTask,
     User,
     WebSession,
     new_id,
@@ -84,16 +87,21 @@ POLICY_FIELDS_EDITABLE = {
     "schedule_matrix_7x48",
     "blocked_apps",
     "allowed_apps",
+    "app_group_budgets",
     "blocked_categories",
     "custom_blocked_domains",
     "allowed_domains",
+    "blocked_url_paths",
     "safesearch_enforced",
+    "lock_manual_dns",
+    "eye_break_enabled",
     "offline_grace_days",
     "offline_fallback",
 }
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_GROUP_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 # Hậu tố 2 cấp phổ biến ở VN và quốc tế để rút gọn về "tên miền cấp hai" (F3)
 _MULTI_PART_SUFFIXES = {
     "com.vn", "edu.vn", "gov.vn", "net.vn", "org.vn", "ac.vn", "info.vn", "name.vn",
@@ -119,12 +127,12 @@ def local_day(now_utc: datetime | None = None) -> str:
 
 
 def usage_day(now_utc: datetime | None = None) -> str:
-    """Ngày của bộ đếm thời lượng trên agent (agent reset ``used_seconds_today`` lúc 0h UTC).
+    """Ngày của bộ đếm thời lượng trên agent (ScreenTimeTracker reset lúc 0h giờ địa phương).
 
-    DailyUsage phải dùng CÙNG mốc ngày với bộ đếm, nếu không khoảng 0h–7h giờ VN sẽ
-    "thừa kế" toàn bộ tổng của hôm trước (đếm trùng).
+    Dùng chung ``local_day`` để khớp với ``build_report`` và tránh lệch ngày trong
+    khoảng 00:00–06:59 giờ VN (khi ngày UTC vẫn còn là hôm qua).
     """
-    return (now_utc or utcnow()).strftime("%Y-%m-%d")
+    return local_day(now_utc)
 
 
 def parse_ts(raw: Any) -> datetime:
@@ -194,8 +202,94 @@ def minimize_subject(event_type: str, subject: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Audit log (F4, NT5)
+# Audit log & Hash Chain (F4, F5, NT5)
 # ---------------------------------------------------------------------------
+GENESIS_AUDIT_HASH = "0" * 64
+
+
+def compute_audit_hash(entry: AuditLog, prev_hash: str) -> str:
+    """Tính SHA-256 cho 1 dòng AuditLog liên kết với dòng trước (hash chain F5)."""
+    payload = {
+        "prev_hash": prev_hash,
+        "ts": iso(entry.ts),
+        "actor_user_id": entry.actor_user_id,
+        "actor_label": entry.actor_label,
+        "ip": entry.ip,
+        "action": entry.action,
+        "target_type": entry.target_type,
+        "target_id": entry.target_id,
+        "child_id": entry.child_id,
+        "old_value": entry.old_value,
+        "new_value": entry.new_value,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def verify_audit_chain(db: Session) -> dict[str, Any]:
+    """Kiểm tra tính toàn vẹn chuỗi băm SHA-256 của toàn bộ bảng audit_logs."""
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.asc())).all()
+    prev_expected: str | None = None
+    checked = 0
+    legacy_unhashed = 0
+    anchor_pruned = False
+    for row in rows:
+        if row.entry_hash is None:
+            legacy_unhashed += 1
+            continue
+        if prev_expected is None:
+            if not row.prev_hash:
+                return {
+                    "valid": False,
+                    "checked": checked,
+                    "legacy_unhashed": legacy_unhashed,
+                    "anchor_pruned": anchor_pruned,
+                    "broken_at_id": row.id,
+                    "reason": f"Bản ghi #{row.id} thiếu prev_hash.",
+                }
+            if row.prev_hash != GENESIS_AUDIT_HASH:
+                anchor_pruned = True
+            link_prev = row.prev_hash
+        else:
+            if row.prev_hash != prev_expected:
+                return {
+                    "valid": False,
+                    "checked": checked,
+                    "legacy_unhashed": legacy_unhashed,
+                    "anchor_pruned": anchor_pruned,
+                    "broken_at_id": row.id,
+                    "reason": f"Chuỗi băm bị đứt tại bản ghi #{row.id} (prev_hash không khớp).",
+                }
+            link_prev = prev_expected
+        recomputed = compute_audit_hash(row, link_prev)
+        if row.entry_hash != recomputed:
+            return {
+                "valid": False,
+                "checked": checked,
+                "legacy_unhashed": legacy_unhashed,
+                "anchor_pruned": anchor_pruned,
+                "broken_at_id": row.id,
+                "reason": f"Nội dung bản ghi #{row.id} đã bị sửa đổi (entry_hash không khớp).",
+            }
+        prev_expected = row.entry_hash
+        checked += 1
+    msg = (
+        f"Chuỗi băm hợp lệ ({checked} bản ghi được kiểm chứng)."
+        if not anchor_pruned
+        else f"Chuỗi băm liên kết hợp lệ ({checked} bản ghi; bản ghi cũ hơn đã được dọn theo hạn lưu trữ)."
+    )
+    if legacy_unhashed:
+        msg += f" Bỏ qua {legacy_unhashed} bản ghi cũ trước khi bật hash chain."
+    return {
+        "valid": True,
+        "checked": checked,
+        "legacy_unhashed": legacy_unhashed,
+        "anchor_pruned": anchor_pruned,
+        "broken_at_id": None,
+        "reason": msg,
+    }
+
+
 def _to_text(value: Any) -> str | None:
     if value is None:
         return None
@@ -218,7 +312,13 @@ def audit(
     actor_label: str | None = None,
     ip: str | None = None,
 ) -> AuditLog:
+    db.flush()
+    prev_entry_hash = db.scalar(
+        select(AuditLog.entry_hash).where(AuditLog.entry_hash.is_not(None)).order_by(AuditLog.id.desc()).limit(1)
+    )
+    prev_hash = prev_entry_hash or GENESIS_AUDIT_HASH
     entry = AuditLog(
+        ts=utcnow(),
         actor_user_id=actor.id if actor else None,
         actor_label=actor_label or (actor.username if actor else "system"),
         ip=ip or (client_ip(request) if request is not None else None),
@@ -228,8 +328,11 @@ def audit(
         child_id=child_id,
         old_value=_to_text(old_value),
         new_value=_to_text(new_value),
+        prev_hash=prev_hash,
     )
+    entry.entry_hash = compute_audit_hash(entry, prev_hash)
     db.add(entry)
+    db.flush()
     return entry
 
 
@@ -256,6 +359,8 @@ def serialize_audit(entry: AuditLog) -> dict[str, Any]:
         "child_id": entry.child_id,
         "old_value": entry.old_value,
         "new_value": entry.new_value,
+        "prev_hash": entry.prev_hash,
+        "entry_hash": entry.entry_hash,
     }
 
 
@@ -265,6 +370,26 @@ def serialize_audit(entry: AuditLog) -> dict[str, Any]:
 def default_schedule_matrix() -> list[list[int]]:
     """Mặc định 6–11 tuổi: cho phép 07:00–21:00 mọi ngày (ô 14..41)."""
     return [[1 if 14 <= slot <= 41 else 0 for slot in range(48)] for _ in range(7)]
+
+
+def default_app_group_budgets() -> list[dict[str, Any]]:
+    """Ngân sách mặc định theo nhóm ứng dụng (F1 NÊN CÓ: Học tập không giới hạn, Trò chơi 45p)."""
+    return [
+        {
+            "group_id": "study",
+            "label": "Học tập",
+            "daily_limit_min": None,
+            "exempt_from_daily_quota": True,
+            "apps": [],
+        },
+        {
+            "group_id": "games",
+            "label": "Trò chơi",
+            "daily_limit_min": 45,
+            "exempt_from_daily_quota": False,
+            "apps": [],
+        },
+    ]
 
 
 def default_policy_body(child: Child, policy_id: str) -> dict[str, Any]:
@@ -278,11 +403,17 @@ def default_policy_body(child: Child, policy_id: str) -> dict[str, Any]:
         "schedule_matrix_7x48": default_schedule_matrix(),
         "blocked_apps": [],
         "allowed_apps": [],
+        "app_group_budgets": default_app_group_budgets(),
         "blocked_categories": sorted(DEFAULT_BLOCKED_GROUPS_6_11),
         "custom_blocked_domains": [],
         "allowed_domains": [],
+        "blocked_url_paths": [],
         "permanent_whitelist_domains": sorted(PERMANENT_WHITELIST),
         "safesearch_enforced": True,
+        "lock_manual_dns": True,
+        "eye_break_enabled": True,
+        "parent_pause_until": None,
+        "daily_reward_bonus": None,
         "offline_grace_days": 3,
         "offline_fallback": "fail-open",
     }
@@ -334,6 +465,33 @@ def _bad(msg: str) -> HTTPException:
     return HTTPException(422, msg)
 
 
+def _clean_app_entries(apps: Any, field_name: str, *, require_sha256: bool) -> list[dict[str, str]]:
+    if not isinstance(apps, list):
+        raise _bad(f"{field_name} phải là danh sách")
+    cleaned_apps: list[dict[str, str]] = []
+    for app in apps:
+        if not isinstance(app, dict):
+            raise _bad(f"Mỗi phần tử {field_name} phải là object {{name, sha256}}")
+        name = normalize_app_name(app.get("name", ""))
+        digest = str(app.get("sha256", "")).strip().lower()
+        if not name:
+            raise _bad("Thiếu tên tiến trình")
+        if digest and not _SHA256_RE.match(digest):
+            raise _bad(f"SHA-256 không hợp lệ cho {name}")
+        if require_sha256 and not digest:
+            raise _bad(f"Ứng dụng chặn {name} phải kèm SHA-256 (F2)")
+        cleaned_apps.append({"name": name, "sha256": digest})
+    return cleaned_apps
+
+
+def _parse_bool(val: Any, field_name: str) -> bool:
+    if isinstance(val, str) and val.strip().lower() in _BOOL_STR:
+        val = _BOOL_STR[val.strip().lower()]
+    if not isinstance(val, bool):
+        raise _bad(f"{field_name} phải là true/false")
+    return val
+
+
 def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     """Kiểm tra & chuẩn hóa thay đổi chính sách. Không cho phép sửa trường do server quản lý."""
     unknown = set(changes) - POLICY_FIELDS_EDITABLE
@@ -371,23 +529,48 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
 
     for key in ("blocked_apps", "allowed_apps"):
         if key in changes:
-            apps = changes[key]
-            if not isinstance(apps, list):
-                raise _bad(f"{key} phải là danh sách")
-            cleaned_apps = []
-            for app in apps:
-                if not isinstance(app, dict):
-                    raise _bad(f"Mỗi phần tử {key} phải là object {{name, sha256}}")
-                name = normalize_app_name(app.get("name", ""))
-                digest = str(app.get("sha256", "")).strip().lower()
-                if not name:
-                    raise _bad("Thiếu tên tiến trình")
-                if digest and not _SHA256_RE.match(digest):
-                    raise _bad(f"SHA-256 không hợp lệ cho {name}")
-                if key == "blocked_apps" and not digest:
-                    raise _bad(f"Ứng dụng chặn {name} phải kèm SHA-256 (F2)")
-                cleaned_apps.append({"name": name, "sha256": digest})
-            out[key] = cleaned_apps
+            out[key] = _clean_app_entries(changes[key], key, require_sha256=(key == "blocked_apps"))
+
+    if "app_group_budgets" in changes:
+        raw_groups = changes["app_group_budgets"]
+        if not isinstance(raw_groups, list) or len(raw_groups) > 10:
+            raise _bad("app_group_budgets phải là danh sách tối đa 10 nhóm")
+        cleaned_groups: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for grp in raw_groups:
+            if not isinstance(grp, dict):
+                raise _bad("Mỗi nhóm trong app_group_budgets phải là object")
+            gid = str(grp.get("group_id", "")).strip().lower()
+            if not _GROUP_ID_RE.match(gid) or gid in seen_ids:
+                raise _bad(f"group_id không hợp lệ hoặc bị trùng: {gid!r}")
+            seen_ids.add(gid)
+            label = str(grp.get("label", gid)).strip()[:40] or gid
+            raw_limit = grp.get("daily_limit_min")
+            limit_min: int | None
+            if raw_limit is None or raw_limit == "":
+                limit_min = None
+            else:
+                try:
+                    limit_min = int(raw_limit)
+                except (TypeError, ValueError) as exc:
+                    raise _bad(f"daily_limit_min của nhóm {gid} phải là số nguyên hoặc null") from exc
+                if not 1 <= limit_min <= 24 * 60:
+                    raise _bad(f"daily_limit_min của nhóm {gid} phải trong khoảng 1–1440 phút")
+            exempt = _parse_bool(
+                grp.get("exempt_from_daily_quota", limit_min is None),
+                "exempt_from_daily_quota",
+            )
+            apps = _clean_app_entries(grp.get("apps", []), f"app_group_budgets[{gid}].apps", require_sha256=False)
+            cleaned_groups.append(
+                {
+                    "group_id": gid,
+                    "label": label,
+                    "daily_limit_min": limit_min,
+                    "exempt_from_daily_quota": exempt,
+                    "apps": apps,
+                }
+            )
+        out["app_group_budgets"] = cleaned_groups
 
     if "blocked_categories" in changes:
         groups = changes["blocked_categories"]
@@ -436,12 +619,43 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
         out["allowed_domains"] = [a for a in out.get("allowed_domains", []) if not domain_overlaps(a, newly)]
 
     if "safesearch_enforced" in changes:
-        val = changes["safesearch_enforced"]
-        if isinstance(val, str) and val.strip().lower() in _BOOL_STR:
-            val = _BOOL_STR[val.strip().lower()]
-        if not isinstance(val, bool):
-            raise _bad("safesearch_enforced phải là true/false")
-        out["safesearch_enforced"] = val
+        out["safesearch_enforced"] = _parse_bool(changes["safesearch_enforced"], "safesearch_enforced")
+
+    if "lock_manual_dns" in changes:
+        out["lock_manual_dns"] = _parse_bool(changes["lock_manual_dns"], "lock_manual_dns")
+
+    if "eye_break_enabled" in changes:
+        out["eye_break_enabled"] = _parse_bool(changes["eye_break_enabled"], "eye_break_enabled")
+
+    if "blocked_url_paths" in changes:
+        raw_paths = changes["blocked_url_paths"]
+        if not isinstance(raw_paths, list):
+            raise _bad("blocked_url_paths phải là danh sách")
+        nt6 = _nt6_set(db) | set(current.get("permanent_whitelist_domains", []))
+        cleaned_paths: set[str] = set()
+        for raw in raw_paths:
+            text = str(raw).strip()
+            if not text:
+                continue
+            if "://" in text:
+                parts = urlsplit(text)
+                host = (parts.hostname or "").strip().lower().rstrip(".")
+                path = parts.path or ""
+            else:
+                if "/" not in text:
+                    raise _bad(f"Quy tắc đường dẫn phải có dạng tenmien.com/duong-dan: {raw}")
+                host_part, path_part = text.split("/", 1)
+                host = normalize_domain(host_part)
+                path = "/" + path_part.split("?", 1)[0].split("#", 1)[0]
+            path = "/" + path.strip().strip("/")
+            if not is_valid_domain(host):
+                raise _bad(f"Tên miền không hợp lệ trong blocked_url_paths: {raw}")
+            if path == "/" or any(ch.isspace() for ch in path) or len(path) > 200:
+                raise _bad(f"Đường dẫn không hợp lệ trong blocked_url_paths: {raw}")
+            if any(host == w or host.endswith("." + w) or w.endswith("." + host) for w in nt6):
+                raise _bad(f"{host} thuộc danh sách miễn chặn vĩnh viễn (NT6), không thể chặn đường dẫn.")
+            cleaned_paths.add(f"{host}{path.lower()}")
+        out["blocked_url_paths"] = sorted(cleaned_paths)
 
     if "offline_grace_days" in changes:
         try:
@@ -480,7 +694,137 @@ def get_or_create_policy(db: Session, child: Child) -> Policy:
 
 
 def policy_body(pol: Policy) -> dict[str, Any]:
-    return json.loads(pol.body_json)
+    data = json.loads(pol.body_json)
+    data.setdefault("app_group_budgets", default_app_group_budgets())
+    data.setdefault("lock_manual_dns", True)
+    data.setdefault("blocked_url_paths", [])
+    data.setdefault("eye_break_enabled", True)
+    data.setdefault("parent_pause_until", None)
+    data.setdefault("daily_reward_bonus", None)
+    return data
+
+
+def active_parent_pause_until(body: dict[str, Any], now_utc: datetime | None = None) -> str | None:
+    """Trả về mốc UTC ISO nếu chế độ 'tạm nghỉ của phụ huynh' (F4) đang còn hiệu lực."""
+    raw = body.get("parent_pause_until")
+    if not raw:
+        return None
+    try:
+        until_dt = parse_ts(raw)
+    except ValueError:
+        return None
+    if (now_utc or utcnow()) < until_dt:
+        return iso(until_dt)
+    return None
+
+
+def active_reward_bonus_minutes(body: dict[str, Any], day_str: str | None = None) -> int:
+    """Trả về tổng phút thưởng nhiệm vụ đã duyệt trong ngày địa phương hiện tại (F1)."""
+    bonus = body.get("daily_reward_bonus")
+    if not isinstance(bonus, dict):
+        return 0
+    target_day = day_str or local_day()
+    if bonus.get("day") != target_day:
+        return 0
+    try:
+        return max(0, int(bonus.get("minutes", 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+async def notify_policy_sync(child: Child) -> int:
+    """Đẩy tín hiệu SYNC_POLICY qua WebSocket để Agent kéo chính sách mới trong < 5s."""
+    notified = 0
+    msg = {"command_id": new_id("sync"), "action": "SYNC_POLICY", "issued_at": iso(utcnow())}
+    for dev in child.devices:
+        if dev.revoked_at is None and command_hub.is_online(dev.id):
+            if await command_hub.send(dev.id, msg):
+                notified += 1
+    return notified
+
+
+def _bump_and_sign_policy(db: Session, child: Child, pol: Policy, updated: dict[str, Any], actor: User | None) -> dict[str, Any]:
+    pol.version = int(policy_body(pol).get("policy_version", pol.version)) + 1
+    updated["policy_version"] = pol.version
+    updated["policy_id"] = pol.id
+    updated["child_id"] = child.id
+    pol.body_json = json.dumps(updated, ensure_ascii=False)
+    doc = build_signed_document(db, updated)
+    pol.signature_hmac = doc["signature_hmac"]
+    pol.updated_at = utcnow()
+    if actor is not None:
+        pol.updated_by = actor.id
+    return doc
+
+
+def set_parent_pause(
+    db: Session,
+    *,
+    child: Child,
+    minutes: int | None,
+    actor: User,
+    request: Request | None,
+) -> dict[str, Any]:
+    """Bật chế độ tạm nghỉ 2 giờ (minutes > 0) hoặc tiếp tục kiểm soát (minutes is None/0)."""
+    pol = get_or_create_policy(db, child)
+    current = policy_body(pol)
+    old_until = active_parent_pause_until(current)
+    updated = dict(current)
+    if minutes and minutes > 0:
+        dur = max(1, min(120, int(minutes)))
+        new_until = iso(utcnow() + timedelta(minutes=dur))
+        updated["parent_pause_until"] = new_until
+        action = "parent_pause_started"
+    else:
+        new_until = None
+        updated["parent_pause_until"] = None
+        action = "parent_pause_ended"
+    doc = _bump_and_sign_policy(db, child, pol, updated, actor)
+    audit(
+        db,
+        request=request,
+        actor=actor,
+        action=action,
+        target_type="policy",
+        target_id=pol.id,
+        child_id=child.id,
+        old_value={"parent_pause_until": old_until},
+        new_value={"parent_pause_until": new_until},
+    )
+    db.commit()
+    return doc
+
+
+def grant_reward_bonus(
+    db: Session,
+    *,
+    child: Child,
+    minutes: int,
+    actor: User,
+) -> dict[str, Any]:
+    """Cộng phút thưởng nhiệm vụ đã duyệt vào daily_reward_bonus (không làm tròn 15p)."""
+    pol = get_or_create_policy(db, child)
+    current = policy_body(pol)
+    today = local_day()
+    prev = active_reward_bonus_minutes(current, today)
+    updated = dict(current)
+    updated["daily_reward_bonus"] = {"day": today, "minutes": prev + max(0, int(minutes))}
+    return _bump_and_sign_policy(db, child, pol, updated, actor)
+
+
+def serialize_reward_task(task: RewardTask) -> dict[str, Any]:
+    return {
+        "id": task.id,
+        "child_id": task.child_id,
+        "title": safe_decrypt(task.title_enc, "reward.title") or task.id,
+        "reward_minutes": task.reward_minutes,
+        "status": task.status,
+        "child_note": safe_decrypt(task.child_note_enc, "reward.child_note") if task.child_note_enc else "",
+        "parent_note": safe_decrypt(task.parent_note_enc, "reward.parent_note") if task.parent_note_enc else "",
+        "created_at": iso(task.created_at),
+        "submitted_at": iso(task.submitted_at),
+        "decided_at": iso(task.decided_at),
+    }
 
 
 def signed_policy_document(db: Session, pol: Policy) -> dict[str, Any]:
@@ -501,7 +845,7 @@ def publish_policy(
     updated = validate_policy_changes(db, changes, current)
     def _norm(key: str, value: Any) -> Any:
         # Danh sách nhóm/tên miền là tập hợp: khác thứ tự không phải là thay đổi
-        if key in ("blocked_categories", "custom_blocked_domains", "allowed_domains") and isinstance(value, list):
+        if key in ("blocked_categories", "custom_blocked_domains", "allowed_domains", "blocked_url_paths") and isinstance(value, list):
             return sorted(value)
         return value
 
@@ -599,6 +943,15 @@ async def dispatch_command(
 ) -> PendingCommand:
     if action not in COMMAND_ACTIONS:
         raise _bad("Lệnh không hợp lệ. Chỉ nhận: " + ", ".join(COMMAND_ACTIONS))
+    if action == "LOCK_NOW":
+        child = db.get(Child, device.child_id)
+        if child is not None:
+            pol = get_or_create_policy(db, child)
+            body = policy_body(pol)
+            if active_parent_pause_until(body):
+                updated = dict(body)
+                updated["parent_pause_until"] = None
+                _bump_and_sign_policy(db, child, pol, updated, actor)
     cmd = PendingCommand(device_id=device.id, action=action, created_by=actor.id if actor else None)
     db.add(cmd)
     db.commit()
@@ -701,6 +1054,46 @@ def build_report(db: Session, child_id: str, days: int = 7) -> dict[str, Any]:
         .limit(50)
     ).all()
 
+    today_group_rows = db.execute(
+        select(DailyAppGroupUsage.group_id, func.sum(DailyAppGroupUsage.used_seconds))
+        .where(DailyAppGroupUsage.child_id == child_id, DailyAppGroupUsage.day == today_local.isoformat())
+        .group_by(DailyAppGroupUsage.group_id)
+    ).all()
+    group_sec_map = {gid: int(sec or 0) for gid, sec in today_group_rows}
+    pol_row = db.scalar(select(Policy).where(Policy.child_id == child_id))
+    pol_groups = policy_body(pol_row).get("app_group_budgets", []) if pol_row is not None else []
+    app_group_usage = []
+    seen_gids: set[str] = set()
+    for grp in pol_groups:
+        gid = str(grp.get("group_id", ""))
+        if not gid:
+            continue
+        seen_gids.add(gid)
+        limit_min = grp.get("daily_limit_min")
+        used_min = round(group_sec_map.get(gid, 0) / 60)
+        app_group_usage.append(
+            {
+                "group_id": gid,
+                "label": str(grp.get("label", gid)),
+                "used_minutes": used_min,
+                "limit_minutes": limit_min,
+                "remaining_minutes": None if limit_min is None else max(0, int(limit_min) - used_min),
+                "exempt_from_daily_quota": bool(grp.get("exempt_from_daily_quota", False)),
+            }
+        )
+    for gid, sec in sorted(group_sec_map.items()):
+        if gid not in seen_gids:
+            app_group_usage.append(
+                {
+                    "group_id": gid,
+                    "label": gid,
+                    "used_minutes": round(sec / 60),
+                    "limit_minutes": None,
+                    "remaining_minutes": None,
+                    "exempt_from_daily_quota": False,
+                }
+            )
+
     max_daily = max([d["minutes"] for d in daily_usage] + [1])
     return {
         "child_id": child_id,
@@ -710,6 +1103,7 @@ def build_report(db: Session, child_id: str, days: int = 7) -> dict[str, Any]:
         "daily_usage": daily_usage,
         "max_daily_minutes": max_daily,
         "weekly_total_minutes": sum(d["minutes"] for d in daily_usage),
+        "app_group_usage": app_group_usage,
         "top_apps": [
             {"subject": s, "minutes": round(sec / 60)} for s, sec in app_minutes.most_common(10)
         ],
@@ -775,7 +1169,7 @@ def serialize_device(device: Device) -> dict[str, Any]:
 def today_used_minutes(db: Session, child_id: str) -> int:
     sec = db.scalar(
         select(func.coalesce(func.sum(DailyUsage.used_seconds), 0)).where(
-            DailyUsage.child_id == child_id, DailyUsage.day == usage_day()
+            DailyUsage.child_id == child_id, DailyUsage.day == local_day()
         )
     )
     return round(int(sec or 0) / 60)
@@ -794,9 +1188,24 @@ def wipe_child_activity(db: Session, child_id: str) -> dict[str, int]:
         "events": db.execute(delete(Event).where(Event.child_id == child_id)).rowcount or 0,
         "daily_usage": db.execute(delete(DailyUsage).where(DailyUsage.child_id == child_id)).rowcount
         or 0,
+        "app_group_usage": db.execute(
+            delete(DailyAppGroupUsage).where(DailyAppGroupUsage.child_id == child_id)
+        ).rowcount
+        or 0,
         "requests": db.execute(delete(ChildRequest).where(ChildRequest.child_id == child_id)).rowcount
         or 0,
+        "reward_tasks": db.execute(delete(RewardTask).where(RewardTask.child_id == child_id)).rowcount
+        or 0,
     }
+    pol = db.scalar(select(Policy).where(Policy.child_id == child_id))
+    if pol is not None:
+        body = policy_body(pol)
+        if body.get("daily_reward_bonus") is not None:
+            updated = dict(body)
+            updated["daily_reward_bonus"] = None
+            child = db.get(Child, child_id)
+            if child is not None:
+                _bump_and_sign_policy(db, child, pol, updated, None)
     for dev in db.scalars(select(Device).where(Device.child_id == child_id)):
         dev.used_seconds_today = 0
     return counts
@@ -812,7 +1221,13 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[str, int]:
     counts = {
         "events": db.execute(delete(Event).where(Event.ts < cutoff)).rowcount or 0,
         "daily_usage": db.execute(delete(DailyUsage).where(DailyUsage.day < cutoff_day)).rowcount or 0,
+        "app_group_usage": db.execute(
+            delete(DailyAppGroupUsage).where(DailyAppGroupUsage.day < cutoff_day)
+        ).rowcount
+        or 0,
         "requests": db.execute(delete(ChildRequest).where(ChildRequest.created_at < cutoff)).rowcount
+        or 0,
+        "reward_tasks": db.execute(delete(RewardTask).where(RewardTask.created_at < cutoff)).rowcount
         or 0,
         "audit_logs": db.execute(delete(AuditLog).where(AuditLog.ts < audit_cutoff)).rowcount or 0,
         "commands": db.execute(

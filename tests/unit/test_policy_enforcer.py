@@ -123,3 +123,34 @@ def test_allowed_apps_and_policy_embedded_categories_and_allowed_domains(enforce
     # category_blocked_domains từ chính sách tự áp dụng khi không truyền tham số ngoài
     assert enforcer.is_domain_blocked("social-sim.example") is True
     assert enforcer.is_domain_blocked("allow.social-sim.example") is False
+
+
+def test_app_group_matching_prioritizes_sha256_over_name(enforcer: PolicyEnforcer) -> None:
+    pol = make_signed_policy(
+        version=1,
+        app_group_budgets=[
+            {
+                "group_id": "study",
+                "label": "Học tập",
+                "daily_limit_min": None,
+                "exempt_from_daily_quota": True,
+                "apps": [{"name": "scratch.exe", "sha256": ""}],
+            },
+            {
+                "group_id": "games",
+                "label": "Trò chơi",
+                "daily_limit_min": 45,
+                "exempt_from_daily_quota": False,
+                "apps": [{"name": "roblox.exe", "sha256": "f" * 64}],
+            },
+        ],
+    )
+    assert enforcer.apply_policy(pol) is True
+    # Đổi tên roblox.exe thành scratch.exe để lách vào nhóm Học tập -> SHA-256 vẫn nhận diện là Trò chơi
+    matched = enforcer.match_app_group("scratch.exe", "f" * 64)
+    assert matched is not None
+    assert matched["group_id"] == "games"
+
+    study_match = enforcer.match_app_group("scratch.exe", "0" * 64)
+    assert study_match is not None
+    assert study_match["group_id"] == "study"

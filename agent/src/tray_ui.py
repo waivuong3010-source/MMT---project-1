@@ -541,17 +541,55 @@ class OGKTrayApp:
         poll_interval_sec: float = 5.0,
         heartbeat_interval_sec: float = 15.0,
         notifier: Optional[Callable[[str, str], None]] = None,
+        block_dialog_handler: Optional[Callable[[BlockNotice], None]] = None,
+        block_dialog_cooldown_sec: float = 30.0,
     ) -> None:
         self.ipc = ipc_client
         self.poll_interval_sec = poll_interval_sec
         self.heartbeat_interval_sec = heartbeat_interval_sec
         self.warning_tracker = QuotaWarningTracker()
         self._custom_notifier = notifier
+        self._block_dialog_handler = block_dialog_handler
+        self._block_dialog_cooldown_sec = max(0.0, float(block_dialog_cooldown_sec))
+        self._last_block_dialog_at: Dict[Tuple[str, str], float] = {}
+        self._block_dialog_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._icon: Any = None
         self.icon_visible: bool = False
         self.last_status: AgentStatus = AgentStatus()
         self.notifications_log: List[Tuple[str, str]] = []
+
+    def _maybe_show_block_dialog(self, notice: BlockNotice) -> bool:
+        """Mở cửa sổ giải thích lý do chặn NT4 (chống mở chồng/spam cùng 1 đối tượng)."""
+        key = (notice.block_type, notice.subject.strip().lower())
+        now = time.monotonic()
+        last = self._last_block_dialog_at.get(key)
+        if last is not None and (now - last) < self._block_dialog_cooldown_sec:
+            return False
+
+        if self._block_dialog_handler is not None:
+            self._last_block_dialog_at[key] = now
+            self._block_dialog_handler(notice)
+            return True
+
+        # Chỉ tự bật hộp thoại Tkinter khi đang chạy thật với khay hệ thống (tránh treo unit test)
+        if self._icon is None:
+            return False
+        if not self._block_dialog_lock.acquire(blocking=False):
+            return False
+
+        self._last_block_dialog_at[key] = now
+
+        def _worker() -> None:
+            try:
+                self.show_block_explanation_dialog(notice)
+            except Exception as exc:  # pragma: no cover - phụ thuộc GUI OS
+                logger.debug("Không mở được cửa sổ giải thích NT4: %s", exc)
+            finally:
+                self._block_dialog_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
 
     def notify(self, title: str, message: str) -> None:
         """Gửi thông báo tới trẻ qua khay hệ thống hoặc callback kiểm thử."""
@@ -605,6 +643,7 @@ class OGKTrayApp:
                 set_by=str(raw_block.get("set_by", "Ba/Mẹ (Phụ huynh)")),
             )
             self.notify("OGK — Giải thích lý do tạm khóa", notice.format_child_message())
+            self._maybe_show_block_dialog(notice)
             emitted.append({"kind": "block_explanation", "notice": notice})
 
         # 3. Phản hồi của phụ huynh cho yêu cầu của trẻ (NT3)
@@ -874,10 +913,18 @@ class OGKTrayApp:
             ).pack(fill=tk.BOTH, expand=True)
             btn_frame = tk.Frame(win)
             btn_frame.pack(pady=10)
+            def _report_false_positive() -> None:
+                root.quit()
+                threading.Thread(
+                    target=self.open_false_positive_dialog,
+                    args=(notice.subject,),
+                    daemon=True,
+                ).start()
+
             tk.Button(
                 btn_frame,
                 text="Em nghĩ trang này bị chặn nhầm",
-                command=lambda: (root.quit(), self.open_false_positive_dialog(notice.subject)),
+                command=_report_false_positive,
                 bg="#f59e0b",
                 fg="black",
                 padx=12,

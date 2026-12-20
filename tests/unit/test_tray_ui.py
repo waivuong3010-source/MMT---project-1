@@ -177,6 +177,46 @@ class TestTrayUI(unittest.TestCase):
         self.assertEqual(len(st.pending_block_events), 1)
         self.assertEqual(st.pending_block_events[0]["subject"], "roblox.com")
 
+    def test_10_poll_once_triggers_block_dialog_with_cooldown(self) -> None:
+        opened: list[BlockNotice] = []
+        block_ev = {
+            "type": "blocked_domain",
+            "subject": "restricted-sim-01.test",
+            "reason": "Thuộc nhóm mô phỏng bị chặn",
+            "policy_id": "pol_v5",
+        }
+        ipc = MockIPCClient(initial_status=AgentStatus(remaining_minutes=30, pending_block_events=[block_ev]))
+        app = OGKTrayApp(
+            ipc_client=ipc,
+            notifier=lambda *_: None,
+            block_dialog_handler=opened.append,
+            block_dialog_cooldown_sec=30.0,
+        )
+
+        # Lần đầu gặp sự kiện chặn -> mở cửa sổ giải thích NT4
+        app.poll_once()
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0].subject, "restricted-sim-01.test")
+        self.assertEqual(opened[0].policy_id, "pol_v5")
+
+        # Lặp lại cùng đối tượng trong thời gian cooldown -> không mở chồng cửa sổ
+        ipc.status.pending_block_events = [block_ev]
+        app.poll_once()
+        self.assertEqual(len(opened), 1)
+
+        # Đối tượng khác -> vẫn mở cửa sổ bình thường
+        ipc.status.pending_block_events = [
+            {
+                "type": "blocked_app",
+                "subject": "game_demo.exe",
+                "reason": "Trùng SHA-256 bị chặn",
+                "policy_id": "pol_v5",
+            }
+        ]
+        app.poll_once()
+        self.assertEqual(len(opened), 2)
+        self.assertEqual(opened[1].subject, "game_demo.exe")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,11 +73,21 @@ def test_dns_blocks_domain_and_subdomain_and_allows_nt6(tmp_path: Path) -> None:
 def test_dns_enforces_safesearch_and_blocks_doh(tmp_path: Path) -> None:
     store, engine = make_engine(tmp_path)
 
-    # SafeSearch cho www.google.com -> CNAME forcesafesearch.google.com
+    # SafeSearch cho www.google.com -> CNAME forcesafesearch.google.com KÈM bản ghi A để trình duyệt phân giải được IP
     q_google = DNSRecord.question("www.google.com", "A").pack()
     resp_google = DNSRecord.parse(engine.handle_query(q_google))
     assert resp_google.header.rcode == RCODE.NOERROR
-    assert any("forcesafesearch.google.com" in str(r.rdata) for r in resp_google.rr)
+    assert any(r.rtype == QTYPE.CNAME and "forcesafesearch.google.com" in str(r.rdata) for r in resp_google.rr)
+    assert any(
+        r.rtype == QTYPE.A and str(r.rname).rstrip(".") == "forcesafesearch.google.com"
+        for r in resp_google.rr
+    )
+
+    # SafeSearch truy vấn CNAME thuần -> chỉ trả CNAME đích
+    q_bing_cname = DNSRecord.question("www.bing.com", "CNAME").pack()
+    resp_bing_cname = DNSRecord.parse(engine.handle_query(q_bing_cname))
+    assert resp_bing_cname.header.rcode == RCODE.NOERROR
+    assert any(r.rtype == QTYPE.CNAME and "strict.bing.com" in str(r.rdata) for r in resp_bing_cname.rr)
 
     # DoH canary & DoH endpoint -> NXDOMAIN
     q_canary = DNSRecord.question("use-application-dns.net", "A").pack()
@@ -167,3 +177,42 @@ def test_local_udp_dns_server_survives_client_disconnect(tmp_path: Path) -> None
     finally:
         srv.stop()
         store.close()
+
+
+def test_dns_parent_pause_uses_corrected_server_utc_time(tmp_path: Path) -> None:
+    """Chế độ tạm nghỉ 2 giờ trên DNS Proxy dùng giờ UTC hiệu chỉnh theo server thay vì giờ máy."""
+    from datetime import datetime, timedelta, timezone
+
+    store = LocalStore(tmp_path / "dns_pause.db")
+    store.set_state("device_id", "dev_01")
+    store.set_state("child_id", "child_01")
+    enforcer = PolicyEnforcer(store, SECRET)
+
+    real_now = datetime.now(timezone.utc)
+    pause_until = real_now + timedelta(minutes=30)
+    pol = {
+        "policy_id": "pol_pause",
+        "policy_version": 1,
+        "child_id": "child_01",
+        "custom_blocked_domains": ["example-game.com"],
+        "parent_pause_until": pause_until.isoformat(),
+    }
+    pol["signature_hmac"] = compute_policy_hmac(pol, SECRET)
+    assert enforcer.apply_policy(pol)
+
+    server_utc = [real_now]
+    engine = DNSProxyEngine(
+        store,
+        enforcer,
+        upstream_fn=fake_upstream,
+        now_utc_fn=lambda: server_utc[0],
+    )
+
+    q_blocked = DNSRecord.question("play.example-game.com", "A").pack()
+    # Đang trong thời gian tạm nghỉ (giờ server < pause_until) -> cho phép forward
+    assert DNSRecord.parse(engine.handle_query(q_blocked)).header.rcode == RCODE.NOERROR
+
+    # Giờ server đã vượt quá pause_until (dù đồng hồ Windows bị lùi) -> chặn lại ngay
+    server_utc[0] = pause_until + timedelta(seconds=10)
+    assert DNSRecord.parse(engine.handle_query(q_blocked)).header.rcode == RCODE.NXDOMAIN
+    store.close()

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 import os
 import socket
 import sys
 import threading
 import time
 
-from dnslib import CNAME, DNSRecord, QTYPE, RCODE, RR
+from dnslib import CNAME, DNSError, DNSRecord, QTYPE, RCODE, RR
 
 from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
@@ -91,6 +92,7 @@ class DNSProxyEngine:
         on_block: Callable[[str, str], None] | None = None,
         log_allowed_queries: bool = False,
         query_log_cooldown_sec: float = 60.0,
+        now_utc_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._enforcer = enforcer
@@ -99,6 +101,7 @@ class DNSProxyEngine:
         self._on_block = on_block
         self._log_allowed_queries = log_allowed_queries
         self._query_log_cooldown_sec = query_log_cooldown_sec
+        self._now_utc_fn = now_utc_fn
         self._last_query_logged: dict[str, float] = {}
         self._lock = threading.Lock()
 
@@ -154,8 +157,9 @@ class DNSProxyEngine:
         qname = str(request.q.qname).rstrip(".").lower()
         qtype = request.q.qtype
 
-        # 0. Chế độ 'tạm nghỉ của phụ huynh' 2 giờ (F4): tạm dừng chặn tên miền
-        paused, _ = self._enforcer.is_parent_paused()
+        # 0. Chế độ 'tạm nghỉ của phụ huynh' 2 giờ (F4): dùng giờ UTC đã hiệu chỉnh theo Server (M6)
+        now_utc = self._now_utc_fn() if self._now_utc_fn is not None else None
+        paused, _ = self._enforcer.is_parent_paused(now_utc)
         if paused:
             self._log_allowed(qname)
             return self._forward_or_servfail(request, raw_query)
@@ -192,9 +196,24 @@ class DNSProxyEngine:
             if qtype in (QTYPE.A, QTYPE.AAAA, QTYPE.CNAME):
                 target_cname = SAFESEARCH_CNAME_MAP[qname]
                 reply = request.reply()
+                reply.header.ra = 1
                 reply.add_answer(
                     RR(request.q.qname, QTYPE.CNAME, rdata=CNAME(target_cname), ttl=300)
                 )
+                if qtype in (QTYPE.A, QTYPE.AAAA):
+                    sub_query = DNSRecord.question(target_cname, QTYPE[qtype]).pack()
+                    try:
+                        sub_resp = DNSRecord.parse(self._upstream_fn(sub_query))
+                    except (OSError, DNSError):
+                        err_reply = request.reply()
+                        err_reply.header.rcode = RCODE.SERVFAIL
+                        self._log_allowed(qname)
+                        return err_reply.pack()
+                    reply.header.rcode = sub_resp.header.rcode
+                    for rr in sub_resp.rr:
+                        reply.add_answer(rr)
+                    for rr in sub_resp.auth:
+                        reply.add_auth(rr)
                 self._log_allowed(qname)
                 return reply.pack()
 

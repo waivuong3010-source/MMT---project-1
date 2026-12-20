@@ -1,4 +1,11 @@
-"""Sinh Root CA tự ký và Server Certificate cho môi trường lab OGK."""
+"""Sinh Root CA tự ký và Server Certificate cho môi trường lab OGK.
+
+Ví dụ:
+    python scripts/gen_lab_certs.py                         # localhost + 127.0.0.1
+    python scripts/gen_lab_certs.py --ip 192.168.1.10       # thêm IP LAN cho mô hình Server <-> VM
+    python scripts/gen_lab_certs.py --ip 192.168.56.1 --dns ogk-server.lab
+"""
+import argparse
 from datetime import datetime, timedelta, timezone
 import ipaddress
 from pathlib import Path
@@ -27,7 +34,25 @@ def save_cert(cert: x509.Certificate, path: Path) -> None:
     path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Sinh Root CA và Server Certificate cho môi trường lab OGK.")
+    parser.add_argument(
+        "--ip",
+        action="append",
+        default=[],
+        help="Thêm địa chỉ IPv4/IPv6 vào SAN của server.crt (có thể truyền nhiều lần).",
+    )
+    parser.add_argument(
+        "--dns",
+        action="append",
+        default=[],
+        help="Thêm tên miền/hostname vào SAN của server.crt (có thể truyền nhiều lần).",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = _parse_args()
     out_dir = Path(__file__).resolve().parent.parent / "certs"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -81,10 +106,21 @@ def main() -> None:
         x509.NameAttribute(NameOID.ORGANIZATION_NAME, "OGK Server"),
         x509.NameAttribute(NameOID.COMMON_NAME, "localhost"),
     ])
-    san = x509.SubjectAlternativeName([
-        x509.DNSName("localhost"),
-        x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
-    ])
+    dns_names: list[str] = ["localhost"]
+    for raw_dns in args.dns:
+        name = raw_dns.strip()
+        if name and name not in dns_names:
+            dns_names.append(name)
+
+    ip_addrs: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ipaddress.IPv4Address("127.0.0.1")]
+    for raw_ip in args.ip:
+        addr = ipaddress.ip_address(raw_ip.strip())
+        if addr not in ip_addrs:
+            ip_addrs.append(addr)
+
+    san = x509.SubjectAlternativeName(
+        [x509.DNSName(name) for name in dns_names] + [x509.IPAddress(addr) for addr in ip_addrs]
+    )
     server_cert = (
         x509.CertificateBuilder()
         .subject_name(server_name)
@@ -130,6 +166,8 @@ def main() -> None:
     save_cert(server_cert, out_dir / "server.crt")
 
     print(f"Đã tạo chứng chỉ tại: {out_dir}")
+    print(f"SAN DNS                   : {', '.join(dns_names)}")
+    print(f"SAN IP                    : {', '.join(str(a) for a in ip_addrs)}")
     print(f"CA SHA-256 Fingerprint    : {ca_cert.fingerprint(hashes.SHA256()).hex()}")
     print(f"Server SHA-256 Fingerprint: {server_cert.fingerprint(hashes.SHA256()).hex()}")
 

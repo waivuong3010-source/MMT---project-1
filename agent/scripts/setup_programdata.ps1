@@ -1,4 +1,4 @@
-# Thiết lập thư mục dữ liệu cục bộ cho OGK-Agent và phân quyền ACL
+﻿# Thiết lập thư mục dữ liệu cục bộ cho OGK-Agent và phân quyền ACL
 # Yêu cầu: Chạy với quyền Administrator
 
 $DataDir = "C:\ProgramData\OGK-Agent"

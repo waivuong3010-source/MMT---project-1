@@ -10,6 +10,8 @@ python -m venv .venv
 pip install -r requirements.txt
 # Chỉ chạy nếu chưa có agent\certs\ca.crt và server.crt:
 python scripts\gen_lab_certs.py
+# Nếu Server và Agent chạy khác máy (vd. Server trên Host, Agent trên VM), thêm IP/hostname vào SAN:
+python scripts\gen_lab_certs.py --ip <IP_SERVER>
 ```
 
 ## 2. Thiết lập thư mục dữ liệu cục bộ & ACL (`ProgramData`)
@@ -44,6 +46,7 @@ sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/5000/restart/
 python src\service.py start
 ```
 - Trỏ DNS giao diện mạng (Wi-Fi/Ethernet) về `127.0.0.1` khi kiểm thử DNS Proxy thực tế (hoặc cấu hình khôi phục DHCP khi dừng test). Khi chạy ở chế độ Windows Service (`LocalSystem`), `NetworkDnsGuard` (`OGK_ENABLE_NETWORK_DNS_GUARD=1`) tự sao lưu DNS gốc, khóa DNS card mạng về `127.0.0.1` và bật bộ lọc WFP động chặn truy vấn trực tiếp cổng `53`/`853` từ tiến trình khác, rồi hoàn nguyên DNS ban đầu khi Service dừng sạch.
+- *(Tùy chọn F2 — lọc theo đường dẫn URL `blocked_url_paths`)*: Proxy HTTP/HTTPS cục bộ (`127.0.0.1:8888`) mặc định **tắt**. Đặt `OGK_ENABLE_HTTP_PROXY=1` (và `OGK_ENABLE_HTTPS_INSPECTION=1` nếu cần HTTPS) trong `C:\ProgramData\OGK-Agent\agent.env`, sau đó trỏ HTTP/HTTPS Proxy của Windows/trình duyệt về `127.0.0.1:8888`.
 - *(Gỡ cài đặt khi test: `python src\service.py stop` → `python src\service.py remove`).*
 
 ### Chạy thử nhanh ở chế độ Console (không cần cài Windows Service)
@@ -63,3 +66,20 @@ $env:OGK_IPC_TOKEN = "<IPC_TOKEN_TU_LENH_STATUS>"
 python src\tray_ui.py
 ```
 *(Nếu cấu hình tự động cùng Windows Service, đặt `OGK_IPC_TOKEN` vào `C:\ProgramData\OGK-Agent\agent.env` cho Service và Task Scheduler `At log on` cho phiên người dùng.)*
+
+## 6. Khuyến nghị tắt DNS-over-HTTPS (DoH) bằng chính sách trình duyệt (F2)
+Ngoài việc DNS Proxy trả `NXDOMAIN` cho tên miền canary (`use-application-dns.net`, `mask.icloud.com`) và chặn các endpoint DoH phổ biến, khuyến nghị tắt *Secure DNS* trên trình duyệt của tài khoản trẻ (PowerShell **Run as Administrator**) để tránh trình duyệt tự dùng DoH qua địa chỉ IP cứng:
+```powershell
+# Google Chrome
+New-Item -Path "HKLM:\SOFTWARE\Policies\Google\Chrome" -Force | Out-Null
+New-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Google\Chrome" -Name "DnsOverHttpsMode" -Value "off" -PropertyType String -Force
+
+# Microsoft Edge
+New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Force | Out-Null
+New-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "DnsOverHttpsMode" -Value "off" -PropertyType String -Force
+```
+Sau khi đặt khóa, khởi động lại trình duyệt và kiểm tra tại `chrome://policy` hoặc `edge://policy` (phải thấy `DnsOverHttpsMode = off`). Để hoàn nguyên sau khi kết thúc kiểm thử:
+```powershell
+Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Google\Chrome" -Name "DnsOverHttpsMode" -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "DnsOverHttpsMode" -ErrorAction SilentlyContinue
+```

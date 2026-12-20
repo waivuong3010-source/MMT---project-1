@@ -490,6 +490,7 @@ class AgentCoordinator:
             enforcer,
             on_block=self._on_domain_blocked,
             log_allowed_queries=True,
+            now_utc_fn=self.tracker.effective_utc_dt,
         )
         self.dns_server = (
             LocalDNSProxyServer(self.dns_engine, host="127.0.0.1", port=dns_port)

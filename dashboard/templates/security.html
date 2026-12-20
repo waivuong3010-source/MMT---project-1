@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Bảo mật 2FA (TOTP) — OGK{% endblock %}
-{% block header_title %}Xác thực 2 Yếu tố TOTP (F5){% endblock %}
+{% block title %}Bảo mật tài khoản — OGK{% endblock %}
+{% block header_title %}Bảo mật tài khoản (2FA){% endblock %}
 
 {% block content %}
 <section class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
     <div>
-      <h2>Trạng thái 2FA (RFC 6238 — TOTP)</h2>
-      <div class="muted">Bí mật TOTP được mã hóa <strong>AES-256-GCM</strong> trên máy chủ. Khi bật, mọi lần đăng nhập đều yêu cầu mã 6 chữ số từ ứng dụng Authenticator (không phụ thuộc Internet).</div>
+      <h2>Xác thực 2 bước</h2>
+      <div class="muted">Tăng cường bảo vệ tài khoản phụ huynh bằng mã 6 chữ số từ ứng dụng Google Authenticator hoặc Microsoft Authenticator mỗi khi đăng nhập.</div>
     </div>
     <span class="badge {{ 'badge-online' if totp_enabled else 'badge-offline' }}">
       <span class="dot"></span>{{ 'Đang bật 2FA' if totp_enabled else 'Chưa bật 2FA' }}

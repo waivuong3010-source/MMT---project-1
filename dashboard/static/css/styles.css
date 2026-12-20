@@ -652,11 +652,58 @@ code {
   font-size: 1rem;
 }
 
+.gcal-mobile-days {
+  display: none;
+  gap: 0.3rem;
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+.gcal-mobile-day-btn {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-width: 44px;
+}
+
+.gcal-mobile-day-btn small {
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.gcal-mobile-day-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.gcal-mobile-day-btn.active small {
+  color: rgba(255, 255, 255, 0.85);
+}
+
 .gcal-grid {
   display: grid;
-  grid-template-columns: 56px repeat(7, minmax(98px, 1fr));
-  min-width: 742px;
+  grid-template-columns: 54px repeat(7, minmax(104px, 1fr));
+  min-width: 782px;
   user-select: none;
+}
+
+.gcal-grid.single-day {
+  grid-template-columns: 54px minmax(0, 1fr);
+  min-width: 0;
+  width: 100%;
 }
 
 .gcal-head {
@@ -667,13 +714,15 @@ code {
   border-bottom: 1px solid var(--border);
   border-left: 1px solid var(--border);
   text-align: center;
-  padding: 0.5rem 0.25rem;
+  padding: 0.45rem 0.25rem;
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--text);
 }
 
 .gcal-head:first-child {
+  left: 0;
+  z-index: 7;
   border-left: none;
   color: var(--muted);
 }
@@ -687,15 +736,19 @@ code {
 }
 
 .gcal-time-col {
+  position: sticky;
+  left: 0;
+  z-index: 4;
   background: var(--surface-subtle);
+  border-right: 1px solid var(--border);
 }
 
 .gcal-hour-label {
-  height: 36px; /* 2 slots x 18px */
+  height: 44px; /* 2 slots x 22px */
   font-size: 0.7rem;
   color: var(--muted);
   text-align: right;
-  padding: 2px 7px 0 0;
+  padding: 3px 7px 0 0;
   border-bottom: 1px dashed var(--border);
   font-variant-numeric: tabular-nums;
 }
@@ -703,11 +756,11 @@ code {
 .gcal-day-col {
   position: relative;
   border-left: 1px solid var(--border);
-  height: 864px; /* 48 slots x 18px */
+  height: 1056px; /* 48 slots x 22px */
 }
 
 .gcal-slot-hit {
-  height: 18px;
+  height: 22px;
   border-bottom: 1px solid rgba(228, 228, 231, 0.45);
   cursor: crosshair;
 }
@@ -726,7 +779,7 @@ code {
   right: 4px;
   border-radius: 8px;
   padding: 4px 7px;
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   font-weight: 700;
   color: #ffffff;
   box-shadow: 0 2px 6px rgba(79, 70, 229, 0.22);
@@ -734,8 +787,53 @@ code {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 2px;
   z-index: 2;
+}
+
+.gcal-block.compact {
+  padding: 1px 6px;
+  border-radius: 6px;
+  justify-content: center;
+}
+
+.gcal-block.compact .gcal-block-top {
+  font-size: 0.68rem;
+  line-height: 1;
+}
+
+.gcal-block-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .gcal-mobile-days {
+    display: flex;
+  }
+  .gcal-toolbar {
+    padding: 0.55rem 0.65rem;
+    gap: 0.45rem;
+  }
+  .gcal-date-info {
+    font-size: 0.8rem;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .gcal-nav-group {
+    width: 100%;
+  }
+  .gcal-nav-group .btn {
+    flex: 1;
+    padding: 0.35rem 0.4rem;
+    font-size: 0.76rem;
+    min-height: 34px;
+  }
 }
 
 .gcal-block.morning {

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Báo cáo &amp; Audit Log — OGK{% endblock %}
-{% block header_title %}Báo cáo Tuần &amp; Nhật ký Kiểm toán{% endblock %}
+{% block title %}Báo cáo &amp; Nhật ký — OGK{% endblock %}
+{% block header_title %}Báo cáo Tuần &amp; Nhật ký{% endblock %}
 
 {% block content %}
 <div class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
     <div>
-      <h2>Thống kê Thời lượng Tuần — {{ selected_child.name }}</h2>
-      <div class="muted">Chỉ lưu tên app &amp; tên miền cấp 2 (F3 / NT2). Tự động xóa sự kiện quá 90 ngày.</div>
+      <h2>Thời lượng sử dụng tuần này — {{ selected_child.name }}</h2>
+      <div class="muted">Chỉ thống kê tên ứng dụng và trang web chính, không lưu lịch sử đọc nội dung. Dữ liệu tự xóa sau 90 ngày.</div>
     </div>
     <a href="/dashboard/reports/export.csv?child_id={{ selected_child.child_id }}" class="btn btn-outline btn-sm">
       Xuất báo cáo tuần (CSV)
@@ -63,7 +63,7 @@
 <section class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
     <div>
-      <h3>Nhật ký Kiểm toán — Audit Log (NT5)</h3>
+      <h3>Nhật ký thay đổi quy định</h3>
       {% if audit_chain_status %}
         <div class="muted" style="font-size:0.8rem; margin-top:0.2rem;">{{ audit_chain_status.reason }}</div>
       {% endif %}
@@ -96,11 +96,10 @@
 
 <section class="card" style="border-color: #fecaca; background: #fffafa;">
   <div class="card-header">
-    <h3 style="color: var(--danger);">Quyền Xóa Dữ liệu (F3 / NĐ 13/2023)</h3>
+    <h3 style="color: var(--danger);">Xóa dữ liệu hoạt động</h3>
   </div>
   <p class="muted" style="margin-top:0;">
-    Xóa toàn bộ lịch sử sự kiện của <strong>{{ selected_child.name }}</strong> trên OGK-Server
-    đồng thời đẩy lệnh <code>WIPE_LOCAL_DATA</code> để xóa sạch bộ nhớ đệm trên OGK-Agent.
+    Xóa toàn bộ lịch sử sử dụng của <strong>{{ selected_child.name }}</strong> trên máy chủ đồng thời dọn sạch dữ liệu lưu tạm trên máy tính của con.
   </p>
   <form id="wipe-data-form" method="post" action="/dashboard/children/{{ selected_child.child_id }}/wipe">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />

@@ -6,8 +6,8 @@
 <div class="card" style="margin-bottom: 1rem;">
   <div class="card-header" style="margin-bottom: 0;">
     <div>
-      <h2>Hồ sơ trẻ đang theo dõi</h2>
-      <div class="muted">Mô hình <code>1 Phụ huynh : n Trẻ : m Thiết bị</code> — Mọi thay đổi đều ghi vào Audit Log (NT5).</div>
+      <h2>Hồ sơ của con</h2>
+      <div class="muted">Chọn bé để theo dõi thời gian dùng máy, điều chỉnh lịch học và gửi lệnh nhanh.</div>
     </div>
     <form method="get" action="/dashboard" style="min-width: 220px;">
       <select name="child_id" onchange="this.form.submit()" aria-label="Chọn trẻ">
@@ -61,10 +61,10 @@
     <div class="muted">Hồ sơ: <strong>{{ selected_child.name }}</strong></div>
   </div>
   <div class="card kpi-card">
-    <div class="kpi-label">Yêu cầu chờ duyệt (NT3)</div>
+    <div class="kpi-label">Yêu cầu chờ duyệt</div>
     <div class="kpi-value">{{ pending_requests_count }}</div>
     <a href="/dashboard/requests?child_id={{ selected_child.child_id }}" class="muted" style="color:var(--primary); font-weight:600; text-decoration:none;">
-      Mở danh sách yêu cầu &rarr;
+      Xem yêu cầu của con &rarr;
     </a>
   </div>
 </div>
@@ -72,12 +72,12 @@
 <div class="card" style="margin-bottom: 1rem;">
   <div class="card-header" style="margin-bottom: 0;">
     <div>
-      <h3>Chế độ Tạm nghỉ của Phụ huynh (F4 — 2 giờ)</h3>
+      <h3>Tạm nghỉ kiểm soát (2 giờ)</h3>
       <div class="muted">
         {% if selected_child.get('parent_paused') %}
-          Đang <strong>TẠM DỪNG TOÀN BỘ KIỂM SOÁT</strong> đến <code>{{ selected_child.parent_pause_until }}</code> (đã ghi Audit Log).
+          Đang <strong>tạm dừng kiểm soát</strong> đến <code>{{ selected_child.parent_pause_until }}</code>.
         {% else %}
-          Tạm dừng đếm giờ, chặn ứng dụng và lọc website trong 2 giờ khi ba mẹ ngồi cùng con (có ghi Audit Log).
+          Tạm dừng đếm giờ và bộ lọc trong 2 giờ khi ba mẹ đang ngồi dùng máy cùng con.
         {% endif %}
       </div>
     </div>
@@ -99,8 +99,8 @@
 {% if report.get('app_group_usage') %}
 <div class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
-    <h3>Ngân sách theo Nhóm Ứng dụng hôm nay (F1)</h3>
-    <span class="muted">Bộ đếm độc lập theo từng nhóm</span>
+    <h3>Ngân sách theo Nhóm Ứng dụng hôm nay</h3>
+    <span class="muted">Tính riêng cho từng nhóm phần mềm</span>
   </div>
   <div class="grid grid-2">
     {% for grp in report.app_group_usage %}
@@ -124,8 +124,8 @@
 <div class="grid grid-2">
   <section class="card">
     <div class="card-header">
-      <h3>Thiết bị &amp; Lệnh khẩn (&lt; 5s)</h3>
-      <span class="badge badge-online"><span class="dot"></span>WebSocket Ready</span>
+      <h3>Thiết bị &amp; Điều khiển nhanh</h3>
+      <span class="badge badge-online"><span class="dot"></span>Kết nối trực tiếp</span>
     </div>
     {% if devices %}
       {% for dev in devices %}
@@ -137,7 +137,7 @@
           </span>
         </div>
         <div class="muted" style="margin-top:0.25rem;">
-          Policy <code>v{{ dev.policy_version }}</code> &middot; Heartbeat cuối: {{ dev.last_heartbeat }}
+          Quy định <code>v{{ dev.policy_version }}</code> &middot; Cập nhật lúc: {{ dev.last_heartbeat }}
         </div>
         <div class="btn-row">
           <form method="post" action="/dashboard/commands/{{ dev.device_id }}">
@@ -169,10 +169,10 @@
 
   <section class="card">
     <div class="card-header">
-      <h3>Ghép đôi Thiết bị mới (Enrollment)</h3>
+      <h3>Kết nối máy tính mới cho con</h3>
     </div>
     <p class="muted" style="margin-top:0;">
-      Tạo mã ghép <strong>8 ký tự</strong> có hiệu lực trong <strong>10 phút</strong>. Nhập mã này trên OGK-Agent kèm sự đồng ý của phụ huynh.
+      Tạo mã ghép đôi <strong>8 ký tự</strong> (có hiệu lực trong <strong>10 phút</strong>) rồi nhập trên ứng dụng OGK ở máy tính của con.
     </p>
     <form method="post" action="/dashboard/enroll/code">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />

@@ -34,11 +34,11 @@
           </a>
           <a href="/dashboard/policy?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'policy' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            <span>Chính sách &amp; Lịch 7&times;48</span>
+            <span>Lịch &amp; Giới hạn</span>
           </a>
           <a href="/dashboard/requests?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'requests' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Yêu cầu của trẻ (NT3)</span>
+            <span>Yêu cầu của con</span>
           </a>
           <a href="/dashboard/rewards?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'rewards' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.8 5.5 21l2-7.8L2 9h7z"/></svg>
@@ -46,17 +46,17 @@
           </a>
           <a href="/dashboard/reports?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'reports' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
-            <span>Báo cáo &amp; Audit Log</span>
+            <span>Báo cáo &amp; Nhật ký</span>
           </a>
           <a href="/dashboard/security" class="nav-item {{ 'active' if active_tab == 'security' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            <span>Bảo mật 2FA (TOTP)</span>
+            <span>Bảo mật tài khoản</span>
           </a>
 
-          <div class="sidebar-section-label">Minh bạch (NT5)</div>
+          <div class="sidebar-section-label">Minh bạch với con</div>
           <a href="/child-view" class="nav-item">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/></svg>
-            <span>Xem góc nhìn của trẻ</span>
+            <span>Xem góc nhìn của con</span>
           </a>
         {% elif role == 'child-view' %}
           <div class="sidebar-section-label">Góc nhìn của em</div>

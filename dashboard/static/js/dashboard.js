@@ -63,12 +63,15 @@
 
     const days = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
     const fullDays = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
-    const SLOT_PX = 18;
+    const SLOT_PX = 22;
     let dragging = false;
     let dragDay = -1;
     let paintValue = 1;
     let initialScrolled = false;
     let weekOffset = 0; // 0 = tuần hiện tại, -1 = tuần trước, +1 = tuần sau
+    const todayDow = new Date().getDay();
+    let selectedMobileDay = todayDow === 0 ? 6 : todayDow - 1; // 0=T2..6=CN
+    let forceFullWeekOnMobile = false;
 
     const childInput = document.querySelector('input[name="child_id"]');
     const notesStorageKey = `ogk_schedule_notes_${childInput ? childInput.value : "default"}`;
@@ -266,18 +269,55 @@
       navGroup.appendChild(prevBtn);
       navGroup.appendChild(todayBtn);
       navGroup.appendChild(nextBtn);
+
+      const isMobileNarrow = window.innerWidth <= 720;
+      const singleDayMode = isMobileNarrow && !forceFullWeekOnMobile;
+
+      if (isMobileNarrow) {
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "btn btn-outline btn-sm";
+        viewBtn.textContent = singleDayMode ? "7 ngày" : "1 ngày";
+        viewBtn.addEventListener("click", () => {
+          forceFullWeekOnMobile = !forceFullWeekOnMobile;
+          render();
+        });
+        navGroup.appendChild(viewBtn);
+      }
+
       toolbar.appendChild(dateInfo);
       toolbar.appendChild(navGroup);
 
+      // Thanh chọn ngày T2..CN cho điện thoại (khi ở chế độ 1 ngày)
+      const mobileDaysBar = document.createElement("div");
+      mobileDaysBar.className = "gcal-mobile-days";
+      if (!singleDayMode) {
+        mobileDaysBar.style.display = "none";
+      } else {
+        for (let d = 0; d < 7; d++) {
+          const dBtn = document.createElement("button");
+          dBtn.type = "button";
+          dBtn.className = "gcal-mobile-day-btn" + (d === selectedMobileDay ? " active" : "");
+          dBtn.innerHTML = `${days[d]}<small>${formatDM(weekDates[d])}</small>`;
+          dBtn.addEventListener("click", () => {
+            selectedMobileDay = d;
+            render();
+          });
+          mobileDaysBar.appendChild(dBtn);
+        }
+      }
+
+      const visibleDays = singleDayMode ? [selectedMobileDay] : [0, 1, 2, 3, 4, 5, 6];
+
       const grid = document.createElement("div");
-      grid.className = "gcal-grid";
+      grid.className = "gcal-grid" + (singleDayMode ? " single-day" : "");
 
       const corner = document.createElement("div");
       corner.className = "gcal-head";
       corner.textContent = "Giờ";
       grid.appendChild(corner);
 
-      for (let d = 0; d < 7; d++) {
+      for (const d of visibleDays) {
         const slotsOn = matrix[d].reduce((acc, v) => acc + (v ? 1 : 0), 0);
         const head = document.createElement("div");
         const isToday = isSameDate(weekDates[d], now);
@@ -296,7 +336,7 @@
       }
       grid.appendChild(timeCol);
 
-      for (let d = 0; d < 7; d++) {
+      for (const d of visibleDays) {
         const col = document.createElement("div");
         const isToday = isSameDate(weekDates[d], now);
         col.className = "gcal-day-col" + (isToday ? " is-today" : "");
@@ -332,9 +372,9 @@
         for (const blk of blocks) {
           const el = document.createElement("div");
           const kind = d >= 5 ? "weekend" : (blk.start < 24 ? "morning" : "afternoon");
-          el.className = `gcal-block ${kind}`;
           const topPx = blk.start * SLOT_PX + 2;
           const heightPx = Math.max(SLOT_PX - 2, (blk.end - blk.start) * SLOT_PX - 4);
+          el.className = `gcal-block ${kind}` + (heightPx < 30 ? " compact" : "");
           el.style.top = `${topPx}px`;
           el.style.height = `${heightPx}px`;
           el.title = "Nhấn để thêm hoặc đổi ghi chú cho khung giờ này";
@@ -368,13 +408,13 @@
           topBar.appendChild(delBtn);
           el.appendChild(topBar);
 
-          if (heightPx >= 34) {
+          if (heightPx >= 36) {
             const noteEl = document.createElement("div");
             noteEl.className = "gcal-block-note";
             noteEl.textContent = customNote || (d >= 5 ? "Cuối tuần" : (blk.start < 24 ? "Khung cho phép" : "Chiều / Tối"));
             el.appendChild(noteEl);
 
-            if (heightPx >= 52) {
+            if (heightPx >= 56) {
               const sub = document.createElement("div");
               sub.className = "gcal-block-sub";
               sub.textContent = `${hrs}h`;
@@ -394,6 +434,7 @@
 
       container.innerHTML = "";
       container.appendChild(toolbar);
+      container.appendChild(mobileDaysBar);
       container.appendChild(scrollBody);
       if (!initialScrolled) {
         scrollBody.scrollTop = 6 * 2 * SLOT_PX; // Mặc định cuộn tới 06:00 sáng
@@ -407,6 +448,15 @@
     document.addEventListener("mouseup", () => {
       dragging = false;
       dragDay = -1;
+    });
+
+    let lastNarrow = window.innerWidth <= 720;
+    window.addEventListener("resize", () => {
+      const nowNarrow = window.innerWidth <= 720;
+      if (nowNarrow !== lastNarrow) {
+        lastNarrow = nowNarrow;
+        render();
+      }
     });
 
     const presetStudyBtn = document.getElementById("preset-study-hours");

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Duyệt Yêu cầu của Trẻ (NT3) — OGK{% endblock %}
-{% block header_title %}Yêu cầu từ Trẻ (NT3){% endblock %}
+{% block title %}Yêu cầu của con — OGK{% endblock %}
+{% block header_title %}Yêu cầu từ con{% endblock %}
 
 {% block content %}
 <div class="card">
   <div class="card-header">
     <div>
-      <h2>Kênh phản hồi hai chiều — {{ selected_child.name }}</h2>
-      <div class="muted">Duyệt yêu cầu "Xin thêm giờ" và "Em nghĩ trang này bị chặn nhầm" gửi từ Tray UI.</div>
+      <h2>Lời nhắn &amp; Yêu cầu từ {{ selected_child.name }}</h2>
+      <div class="muted">Phản hồi các yêu cầu xin thêm giờ hoặc báo trang học tập bị chặn nhầm.</div>
     </div>
     <span class="badge badge-pending">{{ pending_requests_count }} chờ duyệt</span>
   </div>

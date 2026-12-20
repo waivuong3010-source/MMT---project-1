@@ -77,6 +77,8 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM (F5 2FA)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Chu kỳ 30 giây của mã TOTP được dùng gần nhất: chống dùng lại cùng một mã (RFC 6238 §5.2)
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     children: Mapped[list["Child"]] = relationship(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import time
 from pathlib import Path
 import sys
 
@@ -199,9 +200,11 @@ def test_f5_totp_setup_enable_login_and_disable(tmp_path: Path) -> None:
     assert r_ok.status_code == 200
     new_hdr = csrf_headers(r_ok.json())
 
-    # Tắt 2FA yêu cầu đúng mật khẩu + mã TOTP
+    # Tắt 2FA yêu cầu đúng mật khẩu + mã TOTP. Mã vừa dùng để đăng nhập không dùng lại được
+    # (chống phát lại), nên dùng mã của chu kỳ 30 giây kế tiếp (server chấp nhận lệch ±1 chu kỳ).
+    next_code = totp_code(secret, for_time=time.time() + 30)
     assert (
-        client.post("/auth/totp/disable", json={"password": PARENT[1], "totp_code": totp_code(secret)}, headers=new_hdr)
+        client.post("/auth/totp/disable", json={"password": PARENT[1], "totp_code": next_code}, headers=new_hdr)
         .status_code
         == 200
     )

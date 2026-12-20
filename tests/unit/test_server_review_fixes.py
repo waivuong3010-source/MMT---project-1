@@ -351,3 +351,54 @@ def test_docs_csp_allows_swagger_while_login_stays_strict(tmp_path: Path) -> Non
     assert "cdn.jsdelivr.net" not in login_csp
     assert "script-src 'self' 'unsafe-hashes'" in login_csp
     assert "'unsafe-inline'" not in login_csp.split("style-src")[0]
+
+
+# --------------------------------------------------------------------------- 2FA (TOTP)
+def _enable_totp(client: TestClient, info: dict) -> str:
+    from app.security import totp_code
+
+    secret = client.post("/auth/totp/setup", headers=csrf_headers(info)).json()["secret"]
+    r = client.post("/auth/totp/enable", json={"totp_code": totp_code(secret)}, headers=csrf_headers(info))
+    assert r.status_code == 200, r.text
+    return secret
+
+
+def _login_with_totp(client: TestClient, code: str) -> int:
+    fresh = TestClient(client.app, base_url="https://testserver")
+    pre = fresh.get("/auth/csrf").json()["csrf_token"]
+    return fresh.post("/auth/login", json={"username": PARENT[0], "password": PARENT[1], "totp_code": code},
+                      headers={"X-CSRF-Token": pre}).status_code
+
+
+def test_totp_setup_cannot_silently_disable_enabled_2fa(tmp_path: Path) -> None:
+    """Lỗi cũ: gọi lại /auth/totp/setup khi 2FA đang bật sẽ TẮT 2FA mà không cần mật khẩu + mã."""
+    client = make_server(tmp_path)
+    info = login(client, *PARENT)
+    _enable_totp(client, info)
+
+    r = client.post("/auth/totp/setup", headers=csrf_headers(info))
+    assert r.status_code == 409
+    assert client.get("/auth/totp/status").json()["enabled"] is True  # 2FA vẫn bật
+
+    # Đường web cũng không tắt được 2FA, chỉ hiện thông báo
+    token = client.get("/dashboard/security").text.split('name="csrf-token" content="')[1].split('"')[0]
+    r = client.post("/dashboard/security/totp/setup", data={"csrf_token": token}, follow_redirects=False)
+    assert r.status_code == 303
+    assert client.get("/auth/totp/status").json()["enabled"] is True
+
+
+def test_totp_code_cannot_be_reused(tmp_path: Path) -> None:
+    """Lỗi cũ: cùng một mã 6 số đăng nhập được nhiều lần trong ~90 giây."""
+    import time
+
+    from app.security import totp_code
+
+    client = make_server(tmp_path)
+    info = login(client, *PARENT)
+    secret = _enable_totp(client, info)
+
+    code = totp_code(secret)
+    assert _login_with_totp(client, code) == 200
+    assert _login_with_totp(client, code) == 401  # kẻ nhìn trộm dùng lại mã → bị từ chối
+    # Mã của chu kỳ 30 giây kế tiếp vẫn đăng nhập được bình thường
+    assert _login_with_totp(client, totp_code(secret, for_time=time.time() + 30)) == 200

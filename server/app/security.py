@@ -432,6 +432,28 @@ def totp_code(
     return str(code_int).zfill(digits)
 
 
+def match_totp_step(
+    secret_b32: str,
+    code: str,
+    window: int = 1,
+    for_time: float | None = None,
+    step: int = 30,
+) -> int | None:
+    """Trả về số chu kỳ (time step) mà mã TOTP khớp, hoặc None nếu sai.
+
+    Chấp nhận lệch ±window chu kỳ 30 giây; so sánh hằng thời gian.
+    """
+    cleaned = str(code or "").strip().replace(" ", "")
+    if not cleaned.isdigit() or len(cleaned) != 6:
+        return None
+    ts = time.time() if for_time is None else float(for_time)
+    for delta in range(-window, window + 1):
+        t = ts + delta * step
+        if tokens_equal(cleaned, totp_code(secret_b32, for_time=t, step=step)):
+            return int(t // step)
+    return None
+
+
 def verify_totp_code(
     secret_b32: str,
     code: str,
@@ -439,16 +461,30 @@ def verify_totp_code(
     for_time: float | None = None,
     step: int = 30,
 ) -> bool:
-    """Xác minh mã TOTP (so sánh hằng thời gian, chấp nhận lệch ±window chu kỳ 30s)."""
-    cleaned = str(code or "").strip().replace(" ", "")
-    if not cleaned.isdigit() or len(cleaned) != 6:
+    """Xác minh mã TOTP (KHÔNG chống dùng lại — khi đăng nhập hãy dùng consume_totp)."""
+    return match_totp_step(secret_b32, code, window, for_time, step) is not None
+
+
+def consume_totp(user, code: str) -> bool:
+    """Xác minh mã TOTP của ``user`` và đánh dấu đã dùng.
+
+    Mỗi mã chỉ dùng được MỘT lần: mã thuộc chu kỳ <= chu kỳ đã dùng gần nhất bị từ chối,
+    nên kẻ nhìn trộm/bắt được mã không thể dùng lại nó trong ~90 giây mã còn hợp lệ.
+    Người gọi phải commit phiên DB sau khi hàm trả về True.
+    """
+    if not user.totp_secret_enc:
         return False
-    ts = time.time() if for_time is None else float(for_time)
-    for delta in range(-window, window + 1):
-        expected = totp_code(secret_b32, for_time=ts + delta * step, step=step)
-        if tokens_equal(cleaned, expected):
-            return True
-    return False
+    try:
+        secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
+    except Exception:
+        return False
+    matched = match_totp_step(secret_b32, code) if secret_b32 else None
+    if matched is None:
+        return False
+    if user.totp_last_step is not None and matched <= user.totp_last_step:
+        return False
+    user.totp_last_step = matched
+    return True
 
 
 def build_otpauth_uri(secret_b32: str, username: str, issuer: str = "OGK") -> str:

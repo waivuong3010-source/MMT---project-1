@@ -71,6 +71,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "users": (
             ("totp_secret_enc", "TEXT"),
             ("totp_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("totp_last_step", "INTEGER"),
         ),
         "audit_logs": (
             ("prev_hash", "VARCHAR(64)"),

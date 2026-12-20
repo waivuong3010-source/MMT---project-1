@@ -19,6 +19,7 @@ from app.security import (
     AuthContext,
     build_otpauth_uri,
     clear_session_cookie,
+    consume_totp,
     client_ip,
     create_web_session,
     decrypt_field,
@@ -137,11 +138,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
         return _fail(is_json, GENERIC_LOGIN_ERROR, 401)
 
     if user.totp_enabled and user.totp_secret_enc:
-        try:
-            secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
-        except Exception:
-            secret_b32 = ""
-        if not secret_b32 or not verify_totp_code(secret_b32, totp_code_val):
+        if not consume_totp(user, totp_code_val):
             user.failed_login_count += 1
             if user.failed_login_count >= settings.login_max_failures:
                 user.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
@@ -212,9 +209,15 @@ class TotpDisableIn(BaseModel):
 
 
 def setup_user_totp(db: Session, user: User, request: Request) -> dict[str, str]:
+    if user.totp_enabled:
+        # Không cho "setup" ghi đè khóa đang dùng: đó sẽ là đường tắt 2FA mà không cần
+        # mật khẩu + mã. Muốn đổi khóa phải tắt qua /auth/totp/disable (có xác minh) trước.
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "2FA đang bật. Hãy tắt 2FA (nhập mật khẩu và mã) trước khi tạo khóa mới.")
     secret_b32 = generate_totp_secret()
     user.totp_secret_enc = encrypt_field(secret_b32, aad="user.totp")
     user.totp_enabled = False
+    user.totp_last_step = None
     audit(db, request=request, actor=user, action="totp_setup_started", target_type="user", target_id=user.id)
     db.commit()
     return {
@@ -238,11 +241,11 @@ def disable_user_totp(db: Session, user: User, password: str, code: str, request
     if not verify_password(user.password_hash, password):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Mật khẩu không đúng.")
     if user.totp_enabled and user.totp_secret_enc:
-        secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
-        if not verify_totp_code(secret_b32, code):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Mã TOTP không đúng.")
+        if not consume_totp(user, code):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Mã TOTP không đúng hoặc đã được dùng.")
     user.totp_enabled = False
     user.totp_secret_enc = None
+    user.totp_last_step = None
     audit(db, request=request, actor=user, action="totp_disabled", target_type="user", target_id=user.id)
     db.commit()
 

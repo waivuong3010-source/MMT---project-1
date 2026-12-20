@@ -529,7 +529,11 @@ async def web_totp_setup(request: Request, auth: AuthContext = Depends(require_c
         return redir
     user = db.get(User, auth.user.id)
     assert user is not None
-    info = setup_user_totp(db, user, request)
+    try:
+        info = setup_user_totp(db, user, request)
+    except HTTPException as exc:
+        db.rollback()
+        return _redirect("/dashboard/security", f"Không tạo được khóa mới: {exc.detail}", "warning")
     ctx = _parent_context(db, auth, None)
     ctx.update({
         "active_tab": "security",

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Cấu hình Chính sách — OGK{% endblock %}
-{% block header_title %}Chính sách &amp; Lịch tuần 7&times;48{% endblock %}
+{% block title %}Lịch &amp; Giới hạn — OGK{% endblock %}
+{% block header_title %}Lịch sử dụng &amp; Giới hạn{% endblock %}
 
 {% block content %}
 <form method="post" action="/dashboard/policy">
@@ -11,10 +11,10 @@
   <div class="card" style="margin-bottom: 1rem;">
     <div class="card-header">
       <div>
-        <h2>Hạn mức sử dụng — {{ selected_child.name }}</h2>
-        <div class="muted">Lưu thay đổi sẽ tăng phiên bản từ <code>v{{ policy.policy_version }}</code>, ký HMAC và ghi Audit Log (NT5).</div>
+        <h2>Thời gian cho phép — {{ selected_child.name }}</h2>
+        <div class="muted">Mọi thay đổi sẽ tự động cập nhật xuống máy của con trong vài giây và hiển thị minh bạch trong nhật ký.</div>
       </div>
-      <span class="badge badge-parent">Policy v{{ policy.policy_version }}</span>
+      <span class="badge badge-parent">Phiên bản v{{ policy.policy_version }}</span>
     </div>
 
     <div class="grid grid-3">
@@ -39,8 +39,8 @@
   <div class="card" style="margin-bottom: 1rem;">
     <div class="card-header">
       <div>
-        <h3>Ma trận Lịch tuần 7&times;48 (30 phút/ô — Xanh = Cho phép)</h3>
-        <div id="schedule-hours-summary" class="muted">Nhấn hoặc kéo để chọn khung giờ sử dụng.</div>
+        <h3>Lịch cho phép trong tuần</h3>
+        <div id="schedule-hours-summary" class="muted">Kéo trên cột ngày để chọn khung giờ cho phép.</div>
       </div>
       <div class="btn-row" style="margin-top:0;">
         <button type="button" id="preset-study-hours" class="btn btn-outline btn-sm">07:00–20:30</button>
@@ -54,22 +54,22 @@
 
   <div class="grid grid-2" style="margin-bottom: 1rem;">
     <section class="card">
-      <div class="card-header"><h3>Lọc Tên miền (6 Nhóm) &amp; SafeSearch</h3></div>
+      <div class="card-header"><h3>Lọc nội dung web &amp; Tìm kiếm an toàn</h3></div>
       <div class="form-group">
         {% set all_categories = [
-          ('adult_sim', 'Nội dung nhạy cảm (mô phỏng an toàn)'),
+          ('adult_sim', 'Nội dung không phù hợp lứa tuổi'),
           ('social', 'Mạng xã hội'),
           ('games', 'Trò chơi trực tuyến'),
-          ('entertainment', 'Giải trí / Video'),
-          ('uncategorized', 'Trang chưa phân loại'),
-          ('gambling_sim', 'Cờ bạc / Cá cược (mô phỏng)'),
-          ('doh_bypass', 'Điểm cuối DoH vượt rào')
+          ('entertainment', 'Giải trí & Video'),
+          ('uncategorized', 'Trang web chưa phân loại'),
+          ('gambling_sim', 'Cờ bạc & Cá cược'),
+          ('doh_bypass', 'Công cụ vượt bộ lọc DNS (DoH)')
         ] %}
         {% for cat_key, cat_label in all_categories %}
           <label style="font-weight:400; display:flex; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
             <input type="checkbox" name="blocked_categories" value="{{ cat_key }}"
               {{ 'checked' if cat_key in policy.blocked_categories else '' }} />
-            <span>{{ cat_label }} (<code>{{ cat_key }}</code>)</span>
+            <span>{{ cat_label }}</span>
           </label>
         {% endfor %}
       </div>
@@ -77,44 +77,44 @@
       <div class="form-group">
         <label style="display:flex; align-items:center; gap:0.5rem;">
           <input type="checkbox" name="safesearch_enforced" value="1" {{ 'checked' if policy.safesearch_enforced else '' }} />
-          <span>Cưỡng chế SafeSearch qua DNS (<code>forcesafesearch</code>)</span>
+          <span>Bật Tìm kiếm an toàn (SafeSearch) trên Google, Bing &amp; YouTube</span>
         </label>
         <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.4rem;">
           <input type="checkbox" name="lock_manual_dns" value="1" {{ 'checked' if policy.get('lock_manual_dns', True) else '' }} />
-          <span>Khóa cấu hình DNS thủ công &amp; chặn vượt rào cổng <code>53</code> (F2)</span>
+          <span>Ngăn tự ý đổi DNS thủ công trên máy của con</span>
         </label>
         <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.4rem;">
           <input type="checkbox" name="eye_break_enabled" value="1" {{ 'checked' if policy.get('eye_break_enabled', True) else '' }} />
-          <span>Gợi ý nghỉ mắt theo quy tắc <strong>20-20-20</strong> mỗi 20 phút (F3)</span>
+          <span>Nhắc con nghỉ mắt mỗi 20 phút (quy tắc 20-20-20)</span>
         </label>
       </div>
 
       <div class="form-group">
-        <label for="custom_blocked_domains">Tên miền chặn thêm (mỗi dòng 1 tên miền)</label>
+        <label for="custom_blocked_domains">Trang web muốn chặn thêm (mỗi dòng 1 địa chỉ)</label>
         <textarea id="custom_blocked_domains" name="custom_blocked_domains" rows="3">{{ policy.custom_blocked_domains | join('\n') }}</textarea>
       </div>
 
       <div class="form-group">
-        <label for="blocked_url_paths">Chặn theo đường dẫn URL (HTTP/HTTPS Proxy cục bộ F2)</label>
+        <label for="blocked_url_paths">Chặn riêng theo mục / đường dẫn</label>
         <textarea id="blocked_url_paths" name="blocked_url_paths" rows="2" placeholder="vd: youtube.com/shorts">{{ policy.get('blocked_url_paths', []) | join('\n') }}</textarea>
-        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Dạng <code>tenmien.com/duong-dan</code>. Khi chặn chỉ lưu tên miền cấp 2 (NT2), không lưu URL đầy đủ.</div>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Ví dụ <code>youtube.com/shorts</code> — hệ thống vẫn giữ quyền riêng tư, không lưu lịch sử đường dẫn chi tiết.</div>
       </div>
 
       <div class="form-group">
-        <label for="allowed_domains">Tên miền cho phép / ngoại lệ (mỗi dòng 1 tên miền)</label>
+        <label for="allowed_domains">Trang web luôn cho phép (ngoại lệ)</label>
         <textarea id="allowed_domains" name="allowed_domains" rows="2" placeholder="vd: scratch.mit.edu">{{ policy.get('allowed_domains', []) | join('\n') }}</textarea>
-        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Ưu tiên hơn danh mục chặn; lưu sẽ tự gỡ tên miền trùng khỏi danh sách chặn thêm.</div>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">Luôn ưu tiên mở kể cả khi thuộc nhóm đang chặn.</div>
       </div>
 
       <div class="alert alert-info" style="margin-bottom: 0;">
-        <strong>Miễn chặn vĩnh viễn (NT6 — Khóa bảo vệ):</strong>
+        <strong>Luôn mở để bảo vệ &amp; hỗ trợ học tập:</strong>
         <code>{{ policy.permanent_whitelist_domains | join(', ') }}</code>
       </div>
     </section>
 
     <section class="card">
-      <div class="card-header"><h3>Kiểm soát Ứng dụng (SHA-256) &amp; Ngoại tuyến</h3></div>
-      <p class="muted" style="margin-top:0;">Mỗi dòng dạng <code>ten_file.exe|sha256_hex</code> để chống đổi tên <code>.exe</code>.</p>
+      <div class="card-header"><h3>Quản lý Ứng dụng &amp; Chế độ Ngoại tuyến</h3></div>
+      <p class="muted" style="margin-top:0;">Nhập mỗi dòng dạng <code>ten_file.exe|sha256</code> để nhận diện chính xác kể cả khi đổi tên tệp.</p>
       <div class="form-group">
         <label for="blocked_apps_text">Danh sách ứng dụng chặn</label>
         <textarea id="blocked_apps_text" name="blocked_apps_text" rows="4">{% for app in policy.blocked_apps %}{{ app.name }}|{{ app.sha256 }}{% if not loop.last %}&#10;{% endif %}{% endfor %}</textarea>
@@ -147,8 +147,8 @@
     {% endfor %}
     <div class="card-header">
       <div>
-        <h3>Ngân sách Thời gian theo Nhóm Ứng dụng (F1 — Hai bộ đếm độc lập)</h3>
-        <div class="muted">Ví dụ: Học tập không giới hạn (để trống hạn mức) và Trò chơi giới hạn 45 phút/ngày. Hỗ trợ <code>ten.exe</code> hoặc <code>ten.exe|sha256</code>.</div>
+        <h3>Ngân sách thời gian theo Nhóm Ứng dụng</h3>
+        <div class="muted">Đặt giới hạn riêng cho từng nhóm (ví dụ: Học tập không giới hạn, Trò chơi tối đa 45 phút/ngày).</div>
       </div>
     </div>
     <div class="grid grid-2">
@@ -195,6 +195,6 @@
     </div>
   </div>
 
-  <button type="submit" class="btn btn-primary">Lưu Chính sách &amp; Phát hành (Ký HMAC)</button>
+  <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
 </form>
 {% endblock %}

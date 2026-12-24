@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Nhiệm vụ thưởng giờ (F1) — OGK{% endblock %}
-{% block header_title %}Nhiệm vụ Thưởng giờ (F1){% endblock %}
+{% block title %}Nhiệm vụ thưởng giờ — OGK{% endblock %}
+{% block header_title %}Nhiệm vụ Thưởng giờ{% endblock %}
 
 {% block content %}
 <section class="card" style="margin-bottom: 1rem;">
   <div class="card-header">
     <div>
       <h2>Giao nhiệm vụ mới — {{ selected_child.name }}</h2>
-      <div class="muted">Khi con hoàn thành và Ba/Mẹ duyệt, phút thưởng được cộng chính xác vào hạn mức hôm nay và đồng bộ qua WebSocket.</div>
+      <div class="muted">Khi con hoàn thành và Ba/Mẹ xác nhận, thời gian thưởng sẽ được cộng ngay vào hạn mức hôm nay.</div>
     </div>
     {% if selected_child.get('reward_bonus_minutes', 0) > 0 %}
       <span class="badge badge-approved">+{{ selected_child.reward_bonus_minutes }} phút hôm nay</span>

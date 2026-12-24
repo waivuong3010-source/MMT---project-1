@@ -34,11 +34,11 @@
           </a>
           <a href="/dashboard/policy?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'policy' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            <span>Chính sách &amp; Lịch 7&times;48</span>
+            <span>Lịch &amp; Giới hạn</span>
           </a>
           <a href="/dashboard/requests?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'requests' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Yêu cầu của trẻ (NT3)</span>
+            <span>Yêu cầu của con</span>
           </a>
           <a href="/dashboard/rewards?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'rewards' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.8 5.5 21l2-7.8L2 9h7z"/></svg>
@@ -46,17 +46,17 @@
           </a>
           <a href="/dashboard/reports?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'reports' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
-            <span>Báo cáo &amp; Audit Log</span>
+            <span>Báo cáo &amp; Nhật ký</span>
           </a>
           <a href="/dashboard/security" class="nav-item {{ 'active' if active_tab == 'security' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            <span>Bảo mật 2FA (TOTP)</span>
+            <span>Bảo mật tài khoản</span>
           </a>
 
-          <div class="sidebar-section-label">Minh bạch (NT5)</div>
+          <div class="sidebar-section-label">Minh bạch với con</div>
           <a href="/child-view" class="nav-item">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/></svg>
-            <span>Xem góc nhìn của trẻ</span>
+            <span>Xem góc nhìn của con</span>
           </a>
         {% elif role == 'child-view' %}
           <div class="sidebar-section-label">Góc nhìn của em</div>
@@ -68,13 +68,13 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div style="color:#f8fafc; font-weight:600;">{{ user }}</div>
-        <div style="color:#94a3b8; margin-bottom:0.65rem;">
+        <div class="sidebar-footer-user">{{ user }}</div>
+        <div class="sidebar-footer-role">
           {{ 'Phụ huynh (Parent)' if role in ['parent', 'admin'] else 'Trẻ em (Child-view)' }}
         </div>
         <form method="post" action="/auth/logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
-          <button type="submit" class="btn btn-outline btn-sm" style="width:100%; background:#1e293b; color:#e2e8f0; border-color:#334155;">
+          <button type="submit" class="btn btn-outline btn-sm" style="width:100%;">
             Đăng xuất
           </button>
         </form>
@@ -91,7 +91,10 @@
           </button>
           <h1 class="page-title">{% block header_title %}Bảng điều khiển OGK{% endblock %}</h1>
         </div>
-        <div>
+        <div class="topbar-right">
+          <button id="ogk-theme-toggle" class="theme-toggle-btn" type="button" aria-label="Chuyển giao diện sáng/tối">
+            ☾ Tối
+          </button>
           {% if role in ['parent', 'admin'] %}
             <span class="badge badge-parent"><span class="dot"></span>Phụ huynh</span>
           {% elif role == 'child-view' %}
@@ -106,6 +109,31 @@
         {% endif %}
         {% block content %}{% endblock %}
       </main>
+
+      {% if role in ['parent', 'admin'] %}
+      <nav class="mobile-bottom-nav" aria-label="Điều hướng nhanh trên điện thoại">
+        <a href="/dashboard?child_id={{ selected_child_id | default('') }}" class="mobile-nav-item {{ 'active' if active_tab == 'overview' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Tổng quan</span>
+        </a>
+        <a href="/dashboard/policy?child_id={{ selected_child_id | default('') }}" class="mobile-nav-item {{ 'active' if active_tab == 'policy' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Lịch &amp; Luật</span>
+        </a>
+        <a href="/dashboard/requests?child_id={{ selected_child_id | default('') }}" class="mobile-nav-item {{ 'active' if active_tab == 'requests' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Yêu cầu</span>
+        </a>
+        <a href="/dashboard/reports?child_id={{ selected_child_id | default('') }}" class="mobile-nav-item {{ 'active' if active_tab == 'reports' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+          <span>Báo cáo</span>
+        </a>
+        <a href="/dashboard/rewards?child_id={{ selected_child_id | default('') }}" class="mobile-nav-item {{ 'active' if active_tab == 'rewards' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>Thưởng</span>
+        </a>
+      </nav>
+      {% endif %}
     </div>
   </div>
 {% else %}

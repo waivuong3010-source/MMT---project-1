@@ -1,11 +1,11 @@
 \chapter{Kiểm thử, Đánh giá \& Kết luận}
 
 \section{Kết quả Kiểm thử Tự động}
-Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \texttt{pytest}, gồm \textbf{111 unit test} (vượt xa ngưỡng tối thiểu 15) và \textbf{13 kịch bản kiểm thử tích hợp} (vượt yêu cầu tối thiểu 5). Lệnh \texttt{pytest tests/ -v} trên bản hoàn thiện cuối cùng chạy tổng cộng \textbf{124 test} trong \textbf{40.68 giây}, đạt \textbf{124/124 (100\%, 0 lỗi, 0 skip)} (ảnh chụp kết quả lưu tại \texttt{tests/screenshots/pytest\_124\_passed.png}):
+Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \texttt{pytest}, gồm \textbf{141 unit test} (vượt xa ngưỡng tối thiểu 15) và \textbf{16 kịch bản kiểm thử tích hợp} (vượt yêu cầu tối thiểu 5). Lệnh \texttt{pytest tests/ -v} trên bản hoàn thiện cuối cùng chạy tổng cộng \textbf{157 test} trên 19 tệp kiểm thử, đạt \textbf{157/157 (100\%, 0 lỗi, 0 skip)} (ảnh chụp minh chứng lưu tại \texttt{tests/screenshots/}):
 
 {\linespread{1.15}\selectfont\scriptsize
 \begin{longtable}{|p{4.8cm}|p{7.3cm}|p{1.2cm}|p{2.0cm}|}
-\caption{Tổng hợp kết quả chạy bộ kiểm thử tự động OGK (124/124 test)}
+\caption{Tổng hợp kết quả chạy bộ kiểm thử tự động OGK (157/157 test)}
 \label{tab:test_summary} \\
 \hline
 \textbf{Nhóm kiểm thử} & \textbf{Phạm vi kiểm chứng chính} & \textbf{Số test} & \textbf{Trạng thái} \\
@@ -15,13 +15,13 @@ Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \t
 \textbf{Nhóm kiểm thử} & \textbf{Phạm vi kiểm chứng chính} & \textbf{Số test} & \textbf{Trạng thái} \\
 \hline
 \endhead
-\texttt{tests/unit/\allowbreak test\_tray\_ui.py} & Thông báo NT1, nội dung cấp 1, cảnh báo 10/5/1p + ân hạn 60s, giải thích chặn NT4, heartbeat chống lạm dụng F5, yêu cầu NT3, gỡ hợp pháp, chống trùng lặp thông báo & 9 & Đạt (9/9) \\
+\texttt{tests/unit/\allowbreak test\_tray\_ui.py} & Thông báo NT1, nội dung cấp 1, cảnh báo 10/5/1p + ân hạn 60s, giải thích chặn NT4, heartbeat chống lạm dụng F5, yêu cầu NT3, gỡ hợp pháp, chống trùng lặp thông báo, trạng thái \texttt{ChildAppViewModel} & 11 & Đạt (11/11) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_dashboard.py} & CSRF token, RBAC \& chống IDOR, ma trận lịch $7\times 48$, parse SHA-256 \& bảo toàn NT6, cấu hình ngân sách nhóm ứng dụng \& khóa DNS, form thêm hồ sơ trẻ, render 7 template responsive, xuất CSV & 7 & Đạt (7/7) \\
+\texttt{tests/unit/\allowbreak test\_dashboard.py} & CSRF token, RBAC \& chống IDOR, ma trận lịch $7\times 48$, parse SHA-256 \& bảo toàn NT6, cấu hình ngân sách nhóm ứng dụng \& khóa DNS, form thêm hồ sơ trẻ, render template responsive, xuất CSV & 7 & Đạt (7/7) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_core\_contracts.py} & Đếm screen-time loại trừ khóa/idle $>5$p, monotonic clock M6, chữ ký HMAC policy, chặn app SHA-256 đổi tên, lọc DNS/subdomain/SafeSearch/NT6, lược đồ F3, xóa sau 90 ngày & 7 & Đạt (7/7) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_dns\_proxy.py} & Lọc DNS/subdomain, SafeSearch CNAME, chặn DoH canary/endpoint, bảo vệ NT6, chuyển tiếp UDP cục bộ và chống chết socket bởi \texttt{WinError 10054} & 5 & Đạt (5/5) \\
+\texttt{tests/unit/\allowbreak test\_dns\_proxy.py} & Lọc DNS/subdomain, SafeSearch CNAME, chặn DoH canary/endpoint, bảo vệ NT6, đồng hồ máy chủ khi tạm nghỉ F4, chuyển tiếp UDP cục bộ và chống chết socket bởi \texttt{WinError 10054} & 6 & Đạt (6/6) \\
 \hline
 \texttt{tests/unit/\allowbreak test\_http\_proxy.py} & Proxy lọc đường dẫn HTTP/HTTPS chọn lọc với Lab CA, trả mã 403 cho đường dẫn bị chặn, giữ nguyên tối thiểu dữ liệu NT2 và miễn chặn NT6 & 3 & Đạt (3/3) \\
 \hline
@@ -37,19 +37,23 @@ Bộ kiểm thử tự động tại thư mục \texttt{tests/} chạy bằng \t
 \hline
 \texttt{tests/unit/\allowbreak test\_server\_security.py} & Argon2id, AES-GCM, HMAC server--agent, rút gọn tên miền cấp 2 (NT2), seed 234 mục/6 nhóm, bộ 60 tên miền (chặn 30/30, 0 dương tính giả), khóa 15p/rate limit, CSRF/IDOR/CSP/CSV injection & 23 & Đạt (23/23) \\
 \hline
-\texttt{tests/unit/\allowbreak test\_server\_review\_fixes.py} & Hồi quy sau rà soát: CSRF non-ASCII, JSON hỏng, chống dò tài khoản, heartbeat NaN, sự kiện \texttt{ts} hỏng, duyệt chặn nhầm, tương thích policy cũ F1/F2, CSP Swagger/Login & 17 & Đạt (17/17) \\
+\texttt{tests/unit/\allowbreak test\_server\_review\_fixes.py} & Hồi quy sau rà soát: CSRF non-ASCII, JSON hỏng, chống dò tài khoản, heartbeat NaN, sự kiện \texttt{ts} hỏng, duyệt chặn nhầm, tương thích policy cũ F1/F2, CSP Swagger/Login, bảo vệ TOTP 1 lần & 19 & Đạt (19/19) \\
+\hline
+\texttt{tests/unit/\allowbreak test\_agent\_bugfixes.py} & Chống cache HMAC rỗng/sửa đổi, ưu tiên chặn SHA-256, chống bypass Host/SSRF (gồm IPv4-mapped/unspecified), TLS pin ngay lúc bắt tay, bảo toàn ghép đôi khi xóa dữ liệu, \texttt{/ipc/enroll} chống đổi server trái phép \& khởi động lại WebSocket, giới hạn bước nhảy sleep màn hình & 12 & Đạt (12/12) \\
+\hline
+\texttt{tests/unit/\allowbreak test\_server\_dashboard\_bugfixes.py} & Chống phát lại TOTP nguyên tử (gồm bước bật 2FA, login/disable/uninstall) \& khóa + audit, điểm neo Audit Chain sau dọn log, chống IDOR nhiệm vụ thưởng, RBAC \texttt{/dashboard/admin/purge}, đồng bộ 10 tên miền NT6 \& Dark Mode & 13 & Đạt (13/13) \\
 \hline
 \texttt{tests/integration/\allowbreak test\_ogk\_integration.py} & 5 kịch bản: Enrollment \& thu hồi; Heartbeat + Policy sync ($<60$s); WebSocket lệnh khẩn ($<5$s); Offline cache + idempotency; Xóa dữ liệu toàn phần & 5 & Đạt (5/5) \\
 \hline
-\texttt{tests/integration/\allowbreak test\_server\_agent\_e2e.py} & 8 kịch bản Agent thật (\texttt{SyncClient}) $\leftrightarrow$ Server thật: ghép đôi/HMAC/thu hồi; đổi policy $<60$s; WebSocket $<5$s; idempotency; xóa toàn phần; ``Xin thêm giờ''; Dashboard HTML + CSRF; đồng bộ ngân sách nhóm ứng dụng \& cờ khóa DNS & 8 & Đạt (8/8) \\
+\texttt{tests/integration/\allowbreak test\_server\_agent\_e2e.py} & 11 kịch bản Agent thật (\texttt{SyncClient}) $\leftrightarrow$ Server thật: ghép đôi/cấp phát HMAC tự động/thu hồi; đổi policy $<60$s; WebSocket $<5$s; idempotency; xóa dữ liệu giữ nguyên ghép đôi; ghép đôi lại trẻ khác dọn sạch cache cũ; ``Xin thêm giờ''; Dashboard HTML + CSRF; ngân sách nhóm app \& khóa DNS & 11 & Đạt (11/11) \\
 \hline
-\textbf{Tổng cộng} & \textbf{Toàn bộ 17 tệp kiểm thử tự động trong \texttt{tests/}} & \textbf{124} & \textbf{Đạt 100\%} \\
+\textbf{Tổng cộng} & \textbf{Toàn bộ 19 tệp kiểm thử tự động trong \texttt{tests/}} & \textbf{157} & \textbf{Đạt 100\%} \\
 \hline
 \end{longtable}
 }
 
 \paragraph{Kiểm thử cài đặt \& vận hành trên môi trường Windows 11 sạch ($\le 15$ phút):}
-Nhóm thực hiện đo thời gian các bước cài đặt theo đúng \texttt{README.md} và \texttt{agent/README\_SERVICE.md} trên Windows 11 x64 (Python 3.14.5), kết hợp kiểm tra phân quyền ACL cho tài khoản trẻ không thuộc nhóm \texttt{Administrators}:
+Nhóm thực hiện đo thời gian các bước cài đặt theo đúng \texttt{README.md} và \texttt{agent/README\_SERVICE.md} trên Windows 11 x64, kết hợp kiểm tra phân quyền ACL cho tài khoản trẻ không thuộc nhóm \texttt{Administrators}:
 
 \begin{table}[H]
 \centering
@@ -68,9 +72,9 @@ Nhóm thực hiện đo thời gian các bước cài đặt theo đúng \texttt
 \hline
 4 & Thiết lập ACL \texttt{C:\textbackslash ProgramData\textbackslash OGK-Agent} (\texttt{SYSTEM/Admin:F}) \& \texttt{OGK-Agent-IPC} (\texttt{Users:R}) & $\approx 2$\,giây & Đạt \\
 \hline
-5 & Chạy OGK-Server HTTPS (\texttt{8443}), ghép đôi mã 8 ký tự, khởi chạy Agent \& Tray UI (User thường) & $\approx 45$\,giây & Đạt \\
+5 & Chạy OGK-Server HTTPS (\texttt{8443}), ghép đôi mã 8 ký tự, khởi chạy Agent \& Tray UI / Child App (User thường) & $\approx 45$\,giây & Đạt \\
 \hline
-6 & Chạy toàn bộ bộ kiểm thử tự động \texttt{pytest tests/ -v} (124/124) & \textbf{40.68\,giây} & Đạt (100\%) \\
+6 & Chạy toàn bộ bộ kiểm thử tự động \texttt{pytest tests/ -v} (157/157) & $\approx 42$\,giây & Đạt (100\%) \\
 \hline
 \textbf{Tổng} & \textbf{Toàn bộ quy trình từ máy sạch đến khi vận hành \& kiểm thử xong} & \textbf{$\approx 3.1$\,phút ($\ll 15$\,phút)} & \textbf{Đạt chuẩn} \\
 \hline
@@ -101,7 +105,7 @@ Thành viên 3\newline Nguyễn Xuân Hoàng -- 25122021 & Tray UI, Dashboard re
 \end{table}
 
 \section{Kết luận \& Hướng phát triển}
-Hệ thống OGK đã hiện thực đầy đủ triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ \textbf{124 test tự động} (\texttt{pytest tests/ -v}, gồm 111 unit test và 13 kịch bản tích hợp qua HTTPS/WebSocket thật) đạt \textbf{100\%} trong \textbf{40.68 giây}.
+Hệ thống OGK đã hiện thực đầy đủ triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ \textbf{157 test tự động} (\texttt{pytest tests/ -v}, gồm 141 unit test và 16 kịch bản tích hợp qua HTTPS/WebSocket thật trên 19 tệp kiểm thử) đạt \textbf{100\%} (0 lỗi, 0 skip).
 
 Các thực nghiệm thực tế M1--M6 trên Windows 11 xác nhận DNS Proxy xử lý chặn tại chỗ trong \textbf{0.661\,ms} ($p_{50}$), không làm tăng độ trễ duyệt web ($p_{50} = 32.73$\,ms so với $34.29$\,ms trực tiếp), tiêu thụ tài nguyên nhẹ (\textbf{0.073\% CPU} và \textbf{56.60\,MB RAM} lúc rảnh), chịu lỗi tốt khi mất Server và chống chỉnh đồng hồ lùi 3 giờ thành công.
 

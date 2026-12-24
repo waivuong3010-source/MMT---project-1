@@ -25,7 +25,7 @@ Server **từ chối** (HTTP 422) mọi trường ngoài danh sách trên (ví d
 
 | Dữ liệu | Mục đích | Thời hạn lưu | Ai được xem? | Bảo vệ |
 | :--- | :--- | :--- | :--- | :--- |
-| Tên đăng nhập, băm mật khẩu phụ huynh & bí mật TOTP (`totp_secret_enc`) | Đăng nhập dashboard & xác thực 2 yếu tố (F5) | Đến khi xóa tài khoản / tắt 2FA | Không ai đọc được mật khẩu | Argon2id; khóa 15 phút sau 5 lần sai; bí mật TOTP mã hóa **AES-256-GCM** (AAD `user.totp`) |
+| Tên đăng nhập, băm mật khẩu phụ huynh & bí mật TOTP (`totp_secret_enc`, `totp_pending_secret_enc`, `totp_last_step`) | Đăng nhập dashboard & xác thực 2 yếu tố (F5) chống replay | Đến khi xóa tài khoản / tắt 2FA | Không ai đọc được mật khẩu | Argon2id; khóa 15 phút sau 5 lần sai; bí mật TOTP mã hóa **AES-256-GCM** (AAD `user.totp`); không cho phát lại cùng mã 30s |
 | Nhiệm vụ thưởng giờ (`reward_tasks`: tiêu đề, phút thưởng, lời nhắn) | Cơ chế thưởng giờ khi hoàn thành nhiệm vụ (F1) | 90 ngày (tự xóa) hoặc khi bấm *Xóa toàn bộ* | Phụ huynh, Trẻ (`child-view`), Admin | Tiêu đề & lời nhắn mã hóa **AES-256-GCM** (`reward.*`) |
 | Quy tắc lọc đường dẫn URL (`blocked_url_paths`) | Proxy HTTP/HTTPS cục bộ chặn đường dẫn cụ thể (F2) | Bản chính sách hiện hành | Phụ huynh, Trẻ (NT5) | **Không** lưu URL/path bị truy cập vào `events` — vẫn chỉ ghi tên miền cấp hai (NT2) |
 | Trạng thái tạm nghỉ 2 giờ (`parent_pause_until`) & nhắc nghỉ mắt (`eye_break_enabled`) | Tạm dừng kiểm soát minh bạch (F4) & nhắc 20-20-20 (F3) | Bản chính sách hiện hành | Phụ huynh, Trẻ (NT1, NT5) | Ký HMAC; hiển thị rõ trên `child-view` và Tray UI khi đang tạm nghỉ |
@@ -37,7 +37,7 @@ Server **từ chối** (HTTP 422) mọi trường ngoài danh sách trên (ví d
 | Tổng thời lượng theo nhóm ứng dụng (`daily_app_group_usage`) | Bộ đếm độc lập Học tập / Trò chơi (F1 NÊN CÓ) | 90 ngày | Phụ huynh, Trẻ | Chỉ lưu `group_id` và tổng giây, không lưu tiêu đề cửa sổ |
 | Yêu cầu của trẻ: loại, số phút, tên miền, **lý do**, phản hồi | NT3 — trẻ có tiếng nói, phụ huynh trả lời | 90 ngày | Phụ huynh, Trẻ | Lý do & lời nhắn **AES-256-GCM**; giới hạn 300 ký tự |
 | Chính sách (quota, lịch, danh sách chặn) | Thực thi luật trên máy trẻ | Bản hiện hành | Phụ huynh, Trẻ (NT5) | Ký HMAC-SHA256, có phiên bản |
-| Nhật ký kiểm toán (ai, lúc nào, IP, cũ → mới, `prev_hash`, `entry_hash`) | Minh bạch & chống chối bỏ, nối chuỗi băm SHA-256 (F4, F5, NT5) | **365 ngày** (dài hơn sự kiện vì ghi hành động của *phụ huynh*) | Phụ huynh; Trẻ (không thấy IP); Admin | Không ghi mật khẩu/token/bí mật TOTP; kiểm chứng toàn vẹn qua `GET /audit/verify` |
+| Nhật ký kiểm toán (ai, lúc nào, IP, cũ → mới, `prev_hash`, `entry_hash`) | Minh bạch & chống chối bỏ, nối chuỗi băm SHA-256 (F4, F5, NT5) | **365 ngày** (dài hơn sự kiện vì ghi hành động của *phụ huynh*); khi dọn bản ghi cũ, lưu điểm neo HMAC (`audit_pruned_anchor`) trong `system_meta` | Phụ huynh; Trẻ (không thấy IP); Admin | Không ghi mật khẩu/token/bí mật TOTP; kiểm chứng toàn vẹn qua `GET /audit/verify` |
 | Phiên đăng nhập, token thiết bị, mã ghép đôi | Xác thực | Tự xóa khi hết hạn (12 giờ / 15 phút–30 ngày / 10 phút) | Không ai | Chỉ lưu SHA-256 / HMAC |
 
 ### Dữ liệu CAM KẾT KHÔNG THU THẬP
@@ -48,7 +48,7 @@ Server **từ chối** (HTTP 422) mọi trường ngoài danh sách trên (ví d
 
 ### Quyền xóa dữ liệu
 - **Tự động:** tác vụ nền chạy mỗi 6 giờ xóa sự kiện, tổng thời lượng, yêu cầu của trẻ quá **90 ngày**, audit log quá 365 ngày, và mọi phiên/token/mã ghép hết hạn.
-- **Theo yêu cầu:** nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa ngay sự kiện, tổng thời lượng, yêu cầu của trẻ trên **OGK-Server** và gửi lệnh `WIPE_LOCAL_DATA` để xóa bộ nhớ đệm trên **OGK-Agent** (qua WebSocket, hoặc ở heartbeat kế tiếp nếu máy đang tắt). Hồ sơ, thiết bị và chính sách (cấu hình của phụ huynh) được giữ lại; một dòng audit ghi nhận việc xóa (chỉ số lượng, không chứa dữ liệu của trẻ).
+- **Theo yêu cầu:** nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa ngay sự kiện, tổng thời lượng, yêu cầu và nhiệm vụ thưởng giờ của trẻ trên **OGK-Server**, đồng thời gửi lệnh `WIPE_LOCAL_DATA` để xóa sạch lịch sử hoạt động và cache chính sách trên **OGK-Agent** (qua WebSocket, hoặc ở heartbeat kế tiếp nếu máy đang tắt) mà **vẫn giữ nguyên trạng thái ghép đôi thiết bị** (không buộc phụ huynh ghép đôi lại). Hồ sơ, thiết bị và chính sách (cấu hình của phụ huynh) được giữ lại; một dòng audit ghi nhận việc xóa (chỉ số lượng, không chứa dữ liệu của trẻ).
 
 ### Cơ sở pháp lý (tóm tắt)
 - **Nghị định 13/2023/NĐ-CP:** dữ liệu của trẻ em là dữ liệu cá nhân cần sự đồng ý của cha mẹ/người giám hộ → bước ghép đôi bắt buộc phụ huynh đăng nhập, tạo mã và được ghi nhận (ai, lúc nào, IP). Điều 20 còn yêu cầu **sự đồng ý của chính trẻ từ đủ 7 tuổi** → Tray UI hiển thị màn hình "Ứng dụng này ghi nhận gì về em" khi khởi động lần đầu (NT1) để trẻ được biết và đồng ý. Áp dụng nguyên tắc giới hạn mục đích, tối thiểu hóa, giới hạn thời gian lưu trữ, quyền xóa.

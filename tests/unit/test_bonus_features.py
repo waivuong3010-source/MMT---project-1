@@ -173,9 +173,10 @@ def test_f5_totp_setup_enable_login_and_disable(tmp_path: Path) -> None:
     # Bật 2FA với mã sai bị từ chối
     assert client.post("/auth/totp/enable", json={"totp_code": "000000"}, headers=hdr).status_code == 400
 
-    # Bật 2FA với mã đúng
-    valid_code = totp_code(secret)
-    assert client.post("/auth/totp/enable", json={"totp_code": valid_code}, headers=hdr).status_code == 200
+    # Bật 2FA với mã đúng (dùng chu kỳ T-1 để kiểm tra luôn luồng đăng nhập T và tắt T+1 trong cùng giây)
+    now_ts = time.time()
+    enable_code = totp_code(secret, for_time=now_ts - 30)
+    assert client.post("/auth/totp/enable", json={"totp_code": enable_code}, headers=hdr).status_code == 200
     assert client.get("/auth/totp/status").json()["enabled"] is True
 
     # Đăng xuất và thử đăng nhập không có TOTP -> bị từ chối 401
@@ -187,22 +188,33 @@ def test_f5_totp_setup_enable_login_and_disable(tmp_path: Path) -> None:
     )
     assert r_no_totp.status_code == 401
 
-    # Đăng nhập với đúng mã TOTP -> thành công
+    # Phát lại chính mã vừa dùng để bật 2FA -> bị từ chối 401 (RFC 6238 §5.2)
+    r_enable_replay = client.post(
+        "/auth/login",
+        json={
+            "username": PARENT[0],
+            "password": PARENT[1],
+            "totp_code": enable_code,
+            "csrf_token": pre_csrf,
+        },
+    )
+    assert r_enable_replay.status_code == 401
+
+    # Đăng nhập với đúng mã TOTP chu kỳ hiện tại (T) -> thành công
     r_ok = client.post(
         "/auth/login",
         json={
             "username": PARENT[0],
             "password": PARENT[1],
-            "totp_code": totp_code(secret),
+            "totp_code": totp_code(secret, for_time=now_ts),
             "csrf_token": pre_csrf,
         },
     )
     assert r_ok.status_code == 200
     new_hdr = csrf_headers(r_ok.json())
 
-    # Tắt 2FA yêu cầu đúng mật khẩu + mã TOTP. Mã vừa dùng để đăng nhập không dùng lại được
-    # (chống phát lại), nên dùng mã của chu kỳ 30 giây kế tiếp (server chấp nhận lệch ±1 chu kỳ).
-    next_code = totp_code(secret, for_time=time.time() + 30)
+    # Tắt 2FA yêu cầu đúng mật khẩu + mã TOTP chu kỳ kế tiếp (T+1)
+    next_code = totp_code(secret, for_time=now_ts + 30)
     assert (
         client.post("/auth/totp/disable", json={"password": PARENT[1], "totp_code": next_code}, headers=new_hdr)
         .status_code

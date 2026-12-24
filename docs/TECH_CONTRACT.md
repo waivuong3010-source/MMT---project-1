@@ -76,20 +76,23 @@
 | `issued_at` | Thời điểm server ký (UTC ISO) | Tùy chọn: hiển thị/ghi log |
 
 - `blocked_categories` nhận: `education`, `entertainment`, `social`, `games`, `adult_sim` (không phù hợp lứa tuổi — chỉ tên miền mô phỏng), `uncategorized` và nhãn phụ `gambling_sim`, `doh_bypass`. Không cho phép chặn `education`.
-- Canonical HMAC: `json.dumps(policy_bỏ_signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` — **trùng** `agent/src/policy_enforcer.canonical_policy_bytes`. Khóa: biến môi trường `OGK_HMAC_SECRET` giống nhau ở cả hai phía.
+- Canonical HMAC: `json.dumps(policy_bỏ_signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` — **trùng** `agent/src/policy_enforcer.canonical_policy_bytes`. Khóa được cấp phát tự động cho Agent trong phản hồi `POST /enroll` qua kênh TLS được ghim chứng chỉ (vẫn có thể ghi đè qua biến môi trường `OGK_HMAC_SECRET`; Agent **không** dùng khóa mặc định yếu).
 
 ### 5.2. Phản hồi các endpoint đồng bộ
-- `POST /enroll` → `{device_id, child_id, policy_id, latest_policy_version, access_token, refresh_token, token_type, expires_in}`.
-- `POST /enroll/refresh` `{refresh_token}` → cặp token mới (token cũ bị thu hồi — xoay vòng). Access token hết hạn sau 15 phút → server trả 401, Agent cần gọi refresh.
+- `POST /enroll` → `{device_id, child_id, child_name, policy_id, latest_policy_version, access_token, refresh_token, hmac_secret, token_type, expires_in}`. Khi ghép đôi lại sang hồ sơ trẻ khác, Agent tự động xóa sạch cache chính sách/sự kiện/thời lượng của trẻ cũ trước khi lưu trạng thái mới.
+- `POST /enroll/refresh` `{refresh_token}` → cặp token mới (xoay vòng nguyên tử chống race condition). Access token hết hạn sau 15 phút → server trả 401, Agent gọi refresh.
 - `POST /heartbeat` → nhận thêm trường tùy chọn `app_group_usage: {group_id: used_seconds}` và trả `{latest_policy_version, policy_id, server_utc_ts (epoch giây, float), clock_skew_sec, clock_skew_warning, next_heartbeat_sec, pending_commands:[{command_id, action, issued_at}]}`.
-- `POST /events` → `{ok, accepted, duplicates, rejected}`; tối đa 500 sự kiện/lô; sự kiện có `ts` hỏng, cũ hơn 90 ngày hoặc ở tương lai > 1 ngày bị bỏ qua từng cái (`rejected`) thay vì từ chối cả lô; trường ngoài lược đồ F3 → 422. `device_id`/`child_id` được server lấy từ token.
-- `WS /commands` (header `Authorization: Bearer <access>`) → mỗi tin nhắn `{command_id, action, issued_at}`; lệnh tồn được gửi ngay khi kết nối; đóng mã `4401` khi token sai/thiết bị bị thu hồi.
+- `POST /events` → `{ok, accepted, duplicates, rejected}`; tối đa 500 sự kiện/lô; dùng `INSERT ... ON CONFLICT DO NOTHING` từng dòng (không rollback cả lô khi trùng khóa); sự kiện có `ts` hỏng, cũ hơn 90 ngày hoặc ở tương lai > 1 ngày bị bỏ qua từng cái (`rejected`); trường ngoài lược đồ F3 → 422. `device_id`/`child_id` lấy từ token.
+- `WS /commands` (header `Authorization: Bearer <access>`) → mỗi tin nhắn `{command_id, action, issued_at}`; lệnh tồn được gửi ngay khi kết nối; chấp nhận rồi đóng mã `4401` khi token sai/hết hạn/thiết bị bị thu hồi để Agent nhận đúng mã `4401` và refresh token. Khi nhận `WIPE_LOCAL_DATA`, Agent xóa sạch dữ liệu hoạt động & cache chính sách của trẻ nhưng **giữ nguyên trạng thái ghép đôi** (token, `hmac_secret`, `pinned_server_sha256`, `dns_backup_v1`).
 
 ### 5.3. Endpoint mới cho Agent / Tray UI (NT3, F4)
 - `POST /device/requests` `{kind: "extra_time"|"false_positive", requested_minutes?, subject?, reason}` — Service chuyển tiếp yêu cầu từ IPC `/ipc/requests/*` lên server.
 - `GET /device/requests` — Agent lấy phản hồi của phụ huynh (`status`, `parent_note`) để hiển thị trên Tray UI.
-- `POST /device/uninstall` `{parent_password, reason}` — xác minh mật khẩu phụ huynh, ghi audit `uninstall_authorized/denied`.
-- `GET /device/rewards` & `POST /device/rewards/{task_id}/submit` — Agent/Tray UI xem nhiệm vụ thưởng giờ và báo hoàn thành (IPC: `GET /ipc/rewards`, `POST /ipc/rewards/submit`).
+- `POST /device/uninstall` `{parent_password, reason, totp_code?}` — xác minh mật khẩu phụ huynh (+ mã TOTP nếu tài khoản đã bật 2FA, áp dụng khóa tạm 15 phút sau 5 lần sai), ghi audit `uninstall_authorized/denied`.
+- `POST /ipc/tray-heartbeat` — nhận thêm trường tùy chọn `foreground_app` / `foreground_exe` từ Tray UI (chỉ tên file `.exe`, NT2) làm nguồn bổ sung nhận diện ứng dụng tiền cảnh cho Windows Service ở Session 0.
+- `GET /device/rewards` & `POST /device/rewards/{task_id}/submit` — Agent/Tray UI/Child App xem nhiệm vụ thưởng giờ và báo hoàn thành (IPC: `GET /ipc/rewards`, `POST /ipc/rewards/submit`).
+- `GET /ipc/status?peek=1` — chế độ đọc trạng thái không tiêu thụ hàng đợi thông báo chặn/phản hồi phụ huynh dành cho cửa sổ `agent/src/child_app.py` khi chạy song song cùng `tray_ui.py`.
+- `POST /ipc/enroll` `{code, server_url?, parent_password?, totp_code?}` — ghép đôi trực tiếp từ giao diện Desktop `child_app.py` không cần mở terminal; nếu thiết bị đã ghép đôi và `server_url` thay đổi, bắt buộc xác thực mật khẩu phụ huynh (+ mã TOTP nếu bật 2FA) với máy chủ hiện tại trước khi đổi máy chủ.
 - WebSocket `/commands` bổ sung tín hiệu nội bộ `SYNC_POLICY` (không lưu bảng `pending_commands`) để Agent kéo ngay chính sách mới khi đổi luật, bật/tắt tạm nghỉ hoặc duyệt nhiệm vụ thưởng giờ.
 - Khi phụ huynh duyệt "Xin thêm giờ" N phút, server gửi ⌈N/15⌉ lệnh `ADD_15_MIN`.
 
@@ -100,5 +103,5 @@
 `GET|PUT /policies/{child_id}`, `POST /policies/{child_id}/pause`, `POST /policies/{child_id}/resume`,
 `POST /commands/{device_id}`, `GET /reports/summary`, `GET /reports/export.csv`, `GET /requests`,
 `POST /requests/{id}/decide`, `GET|POST /rewards`, `POST /rewards/{id}/submit`, `POST /rewards/{id}/decide`, `DELETE /rewards/{id}`,
-`POST /children/{id}/wipe`, `GET /audit`, `GET /audit/verify`, `POST /admin/purge`.
+`POST /children/{id}/wipe`, `GET /audit`, `GET /audit/verify`, `POST /admin/purge`, `POST /dashboard/admin/purge`.
 Mọi thao tác ghi cần header `X-CSRF-Token` (hoặc trường form `csrf_token`) lấy từ phiên. Trang HTML của `/dashboard` (`/dashboard`, `/dashboard/policy`, `/dashboard/requests`, `/dashboard/rewards`, `/dashboard/reports`, `/dashboard/security`, `/child-view`) được server render từ template của TV3 với dữ liệu thật (`server/app/routers/web.py`).

@@ -19,8 +19,8 @@ from app.security import (
     AuthContext,
     build_otpauth_uri,
     clear_session_cookie,
-    consume_totp,
     client_ip,
+    consume_totp,
     create_web_session,
     decrypt_field,
     dummy_verify,
@@ -28,6 +28,7 @@ from app.security import (
     enforce_rate_limit,
     generate_totp_secret,
     iso,
+    match_totp_step,
     new_token,
     require_auth,
     require_csrf,
@@ -35,7 +36,6 @@ from app.security import (
     set_session_cookie,
     tokens_equal,
     verify_password,
-    verify_totp_code,
 )
 from app.services import audit
 
@@ -74,18 +74,18 @@ async def _read_credentials(request: Request) -> tuple[str, str, str | None, str
         if not isinstance(data, dict):
             data = {}  # body hỏng → coi như thiếu thông tin, trả lỗi chung thay vì 500
         return (
-            str(data.get("username", "")),
-            str(data.get("password", "")),
+            "" if data.get("username") is None else str(data.get("username", "")),
+            "" if data.get("password") is None else str(data.get("password", "")),
             request.headers.get("X-CSRF-Token") or data.get("csrf_token"),
-            str(data.get("totp_code", "") or ""),
+            "" if data.get("totp_code") is None else str(data.get("totp_code", "")),
             True,
         )
     form = await request.form()
     return (
-        str(form.get("username", "")),
-        str(form.get("password", "")),
+        str(form.get("username") or ""),
+        str(form.get("password") or ""),
         request.headers.get("X-CSRF-Token") or form.get("csrf_token"),
-        str(form.get("totp_code", "") or ""),
+        str(form.get("totp_code") or ""),
         False,
     )
 
@@ -138,7 +138,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
         return _fail(is_json, GENERIC_LOGIN_ERROR, 401)
 
     if user.totp_enabled and user.totp_secret_enc:
-        if not consume_totp(user, totp_code_val):
+        if not consume_totp(user, totp_code_val, db=db):
             user.failed_login_count += 1
             if user.failed_login_count >= settings.login_max_failures:
                 user.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
@@ -146,7 +146,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
                 audit(db, request=request, actor=user, action="account_locked",
                       target_type="user", target_id=user.id, new_value={"locked_until": iso(user.locked_until)})
             db.commit()
-            return _fail(is_json, "Mã xác thực 2 yếu tố (TOTP) không đúng hoặc bị thiếu.", 401)
+            return _fail(is_json, "Mã xác thực 2 yếu tố (TOTP) không đúng, đã được dùng hoặc bị thiếu.", 401)
 
     user.failed_login_count = 0
     user.locked_until = None
@@ -163,7 +163,13 @@ async def login(request: Request, db: Session = Depends(get_db)):
     else:
         resp = RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(resp, raw)
-    resp.delete_cookie(PRE_CSRF_COOKIE, path="/")
+    resp.delete_cookie(
+        PRE_CSRF_COOKIE,
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
     return resp
 
 
@@ -210,14 +216,14 @@ class TotpDisableIn(BaseModel):
 
 def setup_user_totp(db: Session, user: User, request: Request) -> dict[str, str]:
     if user.totp_enabled:
-        # Không cho "setup" ghi đè khóa đang dùng: đó sẽ là đường tắt 2FA mà không cần
-        # mật khẩu + mã. Muốn đổi khóa phải tắt qua /auth/totp/disable (có xác minh) trước.
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            "2FA đang bật. Hãy tắt 2FA (nhập mật khẩu và mã) trước khi tạo khóa mới.")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "2FA đang được bật. Hãy tắt 2FA bằng mật khẩu và mã TOTP hiện tại trước khi tạo khóa mới.",
+        )
+    enforce_rate_limit(request, f"totp_setup:{user.id}", 10)
     secret_b32 = generate_totp_secret()
-    user.totp_secret_enc = encrypt_field(secret_b32, aad="user.totp")
-    user.totp_enabled = False
-    user.totp_last_step = None
+    # Lưu vào cột chờ kích hoạt (pending), không chạm vào totp_secret_enc đang dùng
+    user.totp_pending_secret_enc = encrypt_field(secret_b32, aad="user.totp")
     audit(db, request=request, actor=user, action="totp_setup_started", target_type="user", target_id=user.id)
     db.commit()
     return {
@@ -227,24 +233,87 @@ def setup_user_totp(db: Session, user: User, request: Request) -> dict[str, str]
 
 
 def enable_user_totp(db: Session, user: User, code: str, request: Request) -> None:
-    if not user.totp_secret_enc:
+    enforce_rate_limit(request, f"totp_verify:{user.id}", 10)
+    pending_enc = user.totp_pending_secret_enc or (user.totp_secret_enc if not user.totp_enabled else None)
+    if not pending_enc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Chưa khởi tạo khóa TOTP.")
-    secret_b32 = decrypt_field(user.totp_secret_enc, aad="user.totp") or ""
-    if not verify_totp_code(secret_b32, code):
+    try:
+        secret_b32 = decrypt_field(pending_enc, aad="user.totp") or ""
+    except Exception as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Khóa TOTP không giải mã được, hãy tạo khóa mới.") from exc
+    matched = match_totp_step(secret_b32, code) if secret_b32 else None
+    if matched is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mã TOTP không hợp lệ.")
+    user.totp_secret_enc = pending_enc
+    user.totp_pending_secret_enc = None
     user.totp_enabled = True
+    # Đánh dấu ngay chu kỳ 30s vừa kích hoạt đã sử dụng (RFC 6238 §5.2 chống phát lại mã kích hoạt)
+    user.totp_last_step = matched
     audit(db, request=request, actor=user, action="totp_enabled", target_type="user", target_id=user.id)
     db.commit()
 
 
-def disable_user_totp(db: Session, user: User, password: str, code: str, request: Request) -> None:
-    if not verify_password(user.password_hash, password):
+def disable_user_totp(
+    db: Session,
+    user: User,
+    password: str,
+    code: str,
+    request: Request,
+    *,
+    password_verified: bool | None = None,
+) -> None:
+    settings = get_settings()
+    enforce_rate_limit(request, f"totp_verify:{user.id}", 10)
+    now = utcnow()
+    if user.locked_until and user.locked_until > now:
+        minutes = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status.HTTP_423_LOCKED,
+            f"Tài khoản tạm khóa do nhập sai nhiều lần. Thử lại sau {minutes} phút.",
+        )
+    ok_pw = verify_password(user.password_hash, password) if password_verified is None else password_verified
+    if not ok_pw:
+        user.failed_login_count += 1
+        if user.failed_login_count >= settings.login_max_failures:
+            user.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
+            user.failed_login_count = 0
+            audit(
+                db,
+                request=request,
+                actor=user,
+                action="account_locked",
+                target_type="user",
+                target_id=user.id,
+                new_value={"locked_until": iso(user.locked_until)},
+            )
+        db.commit()
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Mật khẩu không đúng.")
     if user.totp_enabled and user.totp_secret_enc:
-        if not consume_totp(user, code):
+        try:
+            decrypt_field(user.totp_secret_enc, aad="user.totp")
+        except Exception as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Không giải mã được khóa TOTP hiện tại.") from exc
+        if not consume_totp(user, code, db=db):
+            user.failed_login_count += 1
+            if user.failed_login_count >= settings.login_max_failures:
+                user.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
+                user.failed_login_count = 0
+                audit(
+                    db,
+                    request=request,
+                    actor=user,
+                    action="account_locked",
+                    target_type="user",
+                    target_id=user.id,
+                    new_value={"locked_until": iso(user.locked_until)},
+                )
+            db.commit()
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Mã TOTP không đúng hoặc đã được dùng.")
+    user.failed_login_count = 0
+    user.locked_until = None
     user.totp_enabled = False
     user.totp_secret_enc = None
+    user.totp_pending_secret_enc = None
     user.totp_last_step = None
     audit(db, request=request, actor=user, action="totp_disabled", target_type="user", target_id=user.id)
     db.commit()
@@ -282,7 +351,7 @@ def totp_enable(
 
 
 @router.post("/totp/disable")
-def totp_disable(
+async def totp_disable(
     body: TotpDisableIn,
     request: Request,
     ctx: AuthContext = Depends(require_roles("parent", "admin")),
@@ -291,5 +360,6 @@ def totp_disable(
 ) -> dict[str, bool]:
     user = db.get(User, ctx.user.id)
     assert user is not None
-    disable_user_totp(db, user, body.password, body.totp_code, request)
+    pw_ok = await run_in_threadpool(verify_password, user.password_hash, body.password)
+    disable_user_totp(db, user, body.password, body.totp_code, request, password_verified=pw_ok)
     return {"ok": True, "enabled": False}

@@ -24,10 +24,13 @@ def main() -> None:
     ap.add_argument("--cert", default=str(DEFAULT_CERT_DIR / "server.crt"))
     ap.add_argument("--key", default=str(DEFAULT_CERT_DIR / "server.key"))
     ap.add_argument("--insecure-http", action="store_true",
-                    help="Chỉ dùng khi phát triển: chạy HTTP thuần (cookie Secure sẽ không gửi được).")
+                    help="Chỉ dùng khi phát triển cục bộ (luôn bind 127.0.0.1; đặt OGK_COOKIE_SECURE=false nếu cần đăng nhập HTTP).")
     args = ap.parse_args()
 
     if args.insecure_http:
+        import os
+        if os.environ.get("OGK_COOKIE_SECURE", "true").strip().lower() not in ("0", "false", "no", "off"):
+            print("CẢNH BÁO: OGK_COOKIE_SECURE=true trên HTTP thuần có thể làm trình duyệt không gửi cookie phiên.")
         uvicorn.run("app.main:app", host="127.0.0.1", port=args.port)
         return
 

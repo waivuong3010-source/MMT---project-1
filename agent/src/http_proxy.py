@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import html
+import ipaddress
 import logging
 from pathlib import Path
 import select
@@ -21,7 +23,6 @@ import socket
 import ssl
 import tempfile
 import threading
-from typing import Any
 from urllib.parse import urlsplit
 
 from src.dns_proxy import _extract_second_level_domain
@@ -113,9 +114,9 @@ def _split_host_port(host_port: str, default_port: int) -> tuple[str, int]:
     return text.lower().rstrip("."), default_port
 
 
-def _relay_sockets(a: socket.socket, b: socket.socket, timeout: float = 30.0) -> None:
+def _relay_sockets(a: socket.socket, b: socket.socket, timeout: float = 120.0) -> None:
     sockets = [a, b]
-    while True:
+    while sockets:
         try:
             readable, _, _ = select.select(sockets, [], [], timeout)
         except OSError:
@@ -129,7 +130,12 @@ def _relay_sockets(a: socket.socket, b: socket.socket, timeout: float = 30.0) ->
             except OSError:
                 return
             if not data:
-                return
+                sockets.remove(src)
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                continue
             try:
                 dst.sendall(data)
             except OSError:
@@ -137,7 +143,9 @@ def _relay_sockets(a: socket.socket, b: socket.socket, timeout: float = 30.0) ->
 
 
 class _LabCertIssuer:
-    """Sinh chứng chỉ lá ngắn hạn trong RAM/temp ký bằng Root CA lab cho TLS inspection chọn lọc."""
+    """Sinh chứng chỉ lá ngắn hạn ký bằng Root CA lab cho TLS inspection chọn lọc (có hạn & giới hạn cache)."""
+
+    MAX_CACHE_SIZE = 256
 
     def __init__(self, ca_cert_path: Path, ca_key_path: Path) -> None:
         from cryptography import x509
@@ -146,14 +154,15 @@ class _LabCertIssuer:
         self._ca_cert = x509.load_pem_x509_certificate(ca_cert_path.read_bytes())
         self._ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=None)
         self._lock = threading.Lock()
-        self._cache: dict[str, ssl.SSLContext] = {}
+        self._cache: dict[str, tuple[ssl.SSLContext, datetime]] = {}
 
     def server_context_for(self, host: str) -> ssl.SSLContext:
         norm = host.strip().lower().rstrip(".")
+        now = datetime.now(timezone.utc)
         with self._lock:
             cached = self._cache.get(norm)
-            if cached is not None:
-                return cached
+            if cached is not None and cached[1] > now + timedelta(hours=1):
+                return cached[0]
 
             from cryptography import x509
             from cryptography.hazmat.primitives import hashes, serialization
@@ -161,8 +170,12 @@ class _LabCertIssuer:
             from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
             key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-            now = datetime.now(timezone.utc)
+            expires_at = now + timedelta(days=7)
             subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, norm[:64])])
+            try:
+                san_entry: x509.GeneralName = x509.IPAddress(ipaddress.ip_address(norm))
+            except ValueError:
+                san_entry = x509.DNSName(norm)
             cert = (
                 x509.CertificateBuilder()
                 .subject_name(subject)
@@ -170,9 +183,9 @@ class _LabCertIssuer:
                 .public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
                 .not_valid_before(now - timedelta(days=1))
-                .not_valid_after(now + timedelta(days=7))
+                .not_valid_after(expires_at)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-                .add_extension(x509.SubjectAlternativeName([x509.DNSName(norm)]), critical=False)
+                .add_extension(x509.SubjectAlternativeName([san_entry]), critical=False)
                 .add_extension(
                     x509.KeyUsage(
                         digital_signature=True,
@@ -220,7 +233,10 @@ class _LabCertIssuer:
             finally:
                 cert_file.unlink(missing_ok=True)
                 key_file.unlink(missing_ok=True)
-            self._cache[norm] = ctx
+            if len(self._cache) >= self.MAX_CACHE_SIZE:
+                oldest_key = next(iter(self._cache))
+                self._cache.pop(oldest_key, None)
+            self._cache[norm] = (ctx, expires_at)
             return ctx
 
 
@@ -248,6 +264,7 @@ class HttpPathProxyEngine:
         pol = self._enforcer.current_policy or {}
         sld = _extract_second_level_domain(host)
         self._store.enqueue_event({
+            "ts": self._now_utc_fn().astimezone(timezone.utc).isoformat(),
             "device_id": self._store.get_state("device_id", "unknown") or "unknown",
             "child_id": self._store.get_state("child_id", pol.get("child_id", "unknown")) or "unknown",
             "type": "blocked_domain",
@@ -292,6 +309,8 @@ class LocalHttpProxyServer:
         ca_key_path: str | Path | None = None,
         upstream_ca_path: str | Path | None = None,
         now_utc_fn: Callable[[], datetime] | None = None,
+        blocked_local_ports: frozenset[int] = frozenset({52111}),
+        max_workers: int = 64,
     ) -> None:
         self._engine = engine
         self._enforcer = enforcer
@@ -299,6 +318,8 @@ class LocalHttpProxyServer:
         self._port = port
         self._now_utc_fn = now_utc_fn or (lambda: datetime.now(timezone.utc))
         self._upstream_ca_path = Path(upstream_ca_path) if upstream_ca_path else None
+        self._blocked_local_ports = set(blocked_local_ports)
+        self._max_workers = max(8, int(max_workers))
         self._issuer: _LabCertIssuer | None = None
         if enable_https_inspection and ca_cert_path and ca_key_path:
             cert_p, key_p = Path(ca_cert_path), Path(ca_key_path)
@@ -307,6 +328,23 @@ class LocalHttpProxyServer:
         self._sock: socket.socket | None = None
         self._running = False
         self._thread: threading.Thread | None = None
+        self._executor: ThreadPoolExecutor | None = None
+
+    def _is_forbidden_self_target(self, host: str, port: int) -> bool:
+        """Chặn vòng lặp SSRF tới chính cổng IPC/proxy cục bộ (kể cả 0.0.0.0 & IPv4-mapped IPv6)."""
+        low = host.strip().lower().strip("[]").rstrip(".")
+        is_local = low in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "::")
+        if not is_local:
+            try:
+                ip_obj = ipaddress.ip_address(low)
+                if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+                    ip_obj = ip_obj.ipv4_mapped
+                is_local = bool(ip_obj.is_loopback or ip_obj.is_unspecified)
+            except ValueError:
+                is_local = False
+        if not is_local:
+            return False
+        return port in self._blocked_local_ports or port == self.bound_port
 
     @property
     def bound_port(self) -> int:
@@ -331,6 +369,7 @@ class LocalHttpProxyServer:
             raise
         self._sock = sock
         self._running = True
+        self._executor = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="ogk-proxy")
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
 
@@ -343,7 +382,13 @@ class LocalHttpProxyServer:
                 continue
             except OSError:
                 break
-            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            executor = self._executor
+            if executor is not None:
+                try:
+                    executor.submit(self._handle_client, conn)
+                except RuntimeError:
+                    conn.close()
+                    break
 
     def _handle_client(self, client: socket.socket) -> None:
         client.settimeout(10.0)
@@ -389,10 +434,18 @@ class LocalHttpProxyServer:
             path = sp.path or "/"
             origin_target = target
 
-        allowed, reason, pid = self._engine.check_request(host, path)
-        if not allowed:
-            client.sendall(_http_403_response(_extract_second_level_domain(host), reason, pid))
+        if self._is_forbidden_self_target(host, port):
+            client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return
+
+        # Kiểm tra cả URI host lẫn Host header (chống kỹ thuật lệch Host/URI để vượt lọc)
+        hdr_host, _ = _split_host_port(host_hdr, port) if host_hdr else ("", port)
+        hosts_to_check = [host] + ([hdr_host] if hdr_host and hdr_host != host else [])
+        for check_host in hosts_to_check:
+            allowed, reason, pid = self._engine.check_request(check_host, path)
+            if not allowed:
+                client.sendall(_http_403_response(_extract_second_level_domain(check_host), reason, pid))
+                return
 
         fwd_headers = [
             (k, v)
@@ -417,6 +470,9 @@ class LocalHttpProxyServer:
 
     def _handle_connect(self, client: socket.socket, target: str) -> None:
         host, port = _split_host_port(target, 443)
+        if self._is_forbidden_self_target(host, port):
+            client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
         paused, _ = self._enforcer.is_parent_paused(self._now_utc_fn())
         if not paused and not self._enforcer.is_domain_whitelisted(host) and self._enforcer.is_domain_blocked(host):
             reason = "Tên miền thuộc danh mục hoặc danh sách bị phụ huynh chặn."
@@ -449,10 +505,14 @@ class LocalHttpProxyServer:
                 return
             method, target, version, headers, rest = parsed
             path = urlsplit(target).path or "/"
-            allowed, reason, pid = self._engine.check_request(host, path)
-            if not allowed:
-                tls_client.sendall(_http_403_response(_extract_second_level_domain(host), reason, pid))
-                return
+            inner_host_hdr = next((v for k, v in headers if k.lower() == "host"), "")
+            inner_host, _ = _split_host_port(inner_host_hdr, port) if inner_host_hdr else ("", port)
+            hosts_to_check = [host] + ([inner_host] if inner_host and inner_host != host else [])
+            for check_host in hosts_to_check:
+                allowed, reason, pid = self._engine.check_request(check_host, path)
+                if not allowed:
+                    tls_client.sendall(_http_403_response(_extract_second_level_domain(check_host), reason, pid))
+                    return
 
             up_ctx = ssl.create_default_context(
                 cafile=str(self._upstream_ca_path) if self._upstream_ca_path else None
@@ -485,3 +545,6 @@ class LocalHttpProxyServer:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None

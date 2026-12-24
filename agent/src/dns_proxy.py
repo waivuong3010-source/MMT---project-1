@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import os
 import socket
 import sys
@@ -15,11 +16,12 @@ from dnslib import CNAME, DNSError, DNSRecord, QTYPE, RCODE, RR
 from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
 
-# Tên miền canary trình duyệt dùng để kiểm tra DoH -> trả NXDOMAIN để ép dùng DNS hệ thống
+# Tên miền canary trình duyệt/OS dùng để kiểm tra DoH/DDR -> trả NXDOMAIN để ép dùng DNS hệ thống
 DOH_CANARY_DOMAINS: frozenset[str] = frozenset({
     "use-application-dns.net",
     "mask.icloud.com",
     "mask-h2.icloud.com",
+    "_dns.resolver.arpa",
 })
 
 # Các endpoint DoH phổ biến bị chặn để ngăn vượt rào DNS
@@ -28,10 +30,22 @@ DOH_ENDPOINT_DOMAINS: frozenset[str] = frozenset({
     "dns.google.com",
     "cloudflare-dns.com",
     "mozilla.cloudflare-dns.com",
+    "chrome.cloudflare-dns.com",
+    "security.cloudflare-dns.com",
+    "family.cloudflare-dns.com",
+    "one.one.one.one",
     "doh.opendns.com",
+    "dns.umbrella.com",
     "dns.quad9.net",
+    "dns9.quad9.net",
     "dns.adguard.com",
     "dns.adguard-dns.com",
+    "dns.nextdns.io",
+    "doh.cleanbrowsing.org",
+    "dns.mullvad.net",
+    "doh.sb",
+    "doh.dns.sb",
+    "freedns.controld.com",
 })
 
 # Ánh xạ SafeSearch qua CNAME theo chuẩn các nhà cung cấp
@@ -52,6 +66,8 @@ _MULTI_PART_SUFFIXES: frozenset[str] = frozenset({
     "org.in", "co.in", "ac.in", "edu.in", "gov.in", "com.br", "co.kr", "or.kr", "com.cn",
     "edu.cn", "com.tw", "edu.tw", "co.th", "ac.th", "com.my", "edu.my", "com.ph", "co.id",
     "ac.id", "co.nz", "github.io", "gitlab.io", "blogspot.com", "web.app",
+    "firebaseapp.com", "herokuapp.com", "vercel.app", "netlify.app",
+    "pages.dev", "azurewebsites.net", "cloudfront.net",
 })
 
 
@@ -71,13 +87,21 @@ def forward_dns_udp(
     upstream: tuple[str, int] | None = None,
     timeout: float = 2.0,
 ) -> bytes:
-    """Chuyển tiếp gói tin DNS UDP lên upstream resolver."""
+    """Chuyển tiếp gói tin DNS UDP lên upstream resolver, đối chiếu IP đích và TXID."""
     target = upstream or (os.environ.get("OGK_UPSTREAM_DNS", "8.8.8.8"), 53)
+    expected_txid = raw_query[:2]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)
         sock.sendto(raw_query, target)
-        data, _ = sock.recvfrom(4096)
-        return data
+        deadline = time.monotonic() + timeout
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError("DNS upstream timeout")
+            sock.settimeout(rem)
+            data, peer = sock.recvfrom(4096)
+            if peer[0] == target[0] and len(data) >= 2 and data[:2] == expected_txid:
+                return data
 
 
 class DNSProxyEngine:
@@ -103,6 +127,7 @@ class DNSProxyEngine:
         self._query_log_cooldown_sec = query_log_cooldown_sec
         self._now_utc_fn = now_utc_fn
         self._last_query_logged: dict[str, float] = {}
+        self._last_block_notified: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def set_category_domains(self, domains: set[str]) -> None:
@@ -114,8 +139,10 @@ class DNSProxyEngine:
         device_id = self._store.get_state("device_id", "unknown") or "unknown"
         child_id = self._store.get_state("child_id", policy.get("child_id", "unknown")) or "unknown"
         policy_id = policy.get("policy_id", "unknown")
+        ts_dt = self._now_utc_fn() if self._now_utc_fn is not None else datetime.now(timezone.utc)
 
         self._store.enqueue_event({
+            "ts": ts_dt.astimezone(timezone.utc).isoformat(),
             "device_id": device_id,
             "child_id": child_id,
             "type": event_type,
@@ -126,8 +153,20 @@ class DNSProxyEngine:
 
     def _log_blocked(self, qname: str, reason: str) -> None:
         self._enqueue_domain_event("blocked_domain", qname)
-        if self._on_block:
-            self._on_block(qname, reason)
+        if not self._on_block:
+            return
+        # Chống bão thông báo khi trình duyệt retry hàng chục gói DNS trong vài giây
+        sld = _extract_second_level_domain(qname) or qname
+        now = time.monotonic()
+        with self._lock:
+            if len(self._last_block_notified) > 1000:
+                cutoff = now - 30.0
+                self._last_block_notified = {k: t for k, t in self._last_block_notified.items() if t >= cutoff}
+            last = self._last_block_notified.get(sld, 0.0)
+            if (now - last) < 5.0:
+                return
+            self._last_block_notified[sld] = now
+        self._on_block(qname, reason)
 
     def _log_allowed(self, qname: str) -> None:
         if not self._log_allowed_queries:
@@ -137,6 +176,9 @@ class DNSProxyEngine:
             return
         now = time.monotonic()
         with self._lock:
+            if len(self._last_query_logged) > 2000:
+                cutoff = now - max(self._query_log_cooldown_sec, 60.0)
+                self._last_query_logged = {k: t for k, t in self._last_query_logged.items() if t >= cutoff}
             last = self._last_query_logged.get(sld, 0.0)
             if (now - last) < self._query_log_cooldown_sec:
                 return
@@ -153,7 +195,20 @@ class DNSProxyEngine:
 
     def handle_query(self, raw_query: bytes) -> bytes:
         """Nhận gói tin DNS thô, áp dụng luật lọc/SafeSearch/DoH và trả gói tin phản hồi."""
-        request = DNSRecord.parse(raw_query)
+        try:
+            request = DNSRecord.parse(raw_query)
+        except DNSError:
+            if len(raw_query) >= 2:
+                err = DNSRecord()
+                err.header.id = int.from_bytes(raw_query[:2], "big")
+                err.header.qr = 1
+                err.header.rcode = RCODE.FORMERR
+                return err.pack()
+            raise
+        if not request.questions:
+            reply = request.reply()
+            reply.header.rcode = RCODE.FORMERR
+            return reply.pack()
         qname = str(request.q.qname).rstrip(".").lower()
         qtype = request.q.qtype
 
@@ -161,7 +216,6 @@ class DNSProxyEngine:
         now_utc = self._now_utc_fn() if self._now_utc_fn is not None else None
         paused, _ = self._enforcer.is_parent_paused(now_utc)
         if paused:
-            self._log_allowed(qname)
             return self._forward_or_servfail(request, raw_query)
 
         # 1. Đối phó DoH: trả NXDOMAIN cho canary và chặn endpoint DoH
@@ -193,6 +247,12 @@ class DNSProxyEngine:
         # 4. Cưỡng chế SafeSearch (nếu bật trong policy)
         policy = self._enforcer.current_policy
         if policy and policy.get("safesearch_enforced") and qname in SAFESEARCH_CNAME_MAP:
+            # Chặn HTTPS/SVCB (qtype 65/64) trả rỗng để trình duyệt dùng A/AAAA qua CNAME SafeSearch
+            if qtype in (64, 65):
+                reply = request.reply()
+                reply.header.ra = 1
+                reply.header.rcode = RCODE.NOERROR
+                return reply.pack()
             if qtype in (QTYPE.A, QTYPE.AAAA, QTYPE.CNAME):
                 target_cname = SAFESEARCH_CNAME_MAP[qname]
                 reply = request.reply()
@@ -256,13 +316,16 @@ class LocalDNSProxyServer:
         engine: DNSProxyEngine,
         host: str = "127.0.0.1",
         port: int = 53,
+        max_workers: int = 32,
     ) -> None:
         self._engine = engine
         self._host = host
         self._port = port
+        self._max_workers = max(4, int(max_workers))
         self._sock: socket.socket | None = None
         self._running = False
         self._thread: threading.Thread | None = None
+        self._executor: ThreadPoolExecutor | None = None
 
     @property
     def bound_port(self) -> int:
@@ -286,6 +349,7 @@ class LocalDNSProxyServer:
             raise
         self._sock = sock
         self._running = True
+        self._executor = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="ogk-dns")
         self._thread = threading.Thread(target=self._serve_loop, daemon=True)
         self._thread.start()
 
@@ -300,17 +364,20 @@ class LocalDNSProxyServer:
                 if getattr(exc, "winerror", None) == 10054 and self._running:
                     continue
                 break
-            threading.Thread(
-                target=self._respond,
-                args=(data, addr),
-                daemon=True,
-            ).start()
+            executor = self._executor
+            if executor is not None:
+                try:
+                    executor.submit(self._respond, data, addr)
+                except RuntimeError:
+                    break
 
     def _respond(self, data: bytes, addr: tuple[str, int]) -> None:
-        assert self._sock is not None
+        sock = self._sock
+        if sock is None:
+            return
         try:
             resp = self._engine.handle_query(data)
-            self._sock.sendto(resp, addr)
+            sock.sendto(resp, addr)
         except Exception:
             pass
 
@@ -325,3 +392,6 @@ class LocalDNSProxyServer:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None

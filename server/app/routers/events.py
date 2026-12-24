@@ -13,9 +13,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
@@ -32,7 +32,15 @@ from app.models import (
     User,
     utcnow,
 )
-from app.security import encrypt_field, enforce_rate_limit, require_device, verify_password
+from app.security import (
+    consume_totp,
+    decrypt_field,
+    encrypt_field,
+    enforce_rate_limit,
+    iso,
+    require_device,
+    verify_password,
+)
 from app.services import (
     audit,
     is_valid_domain,
@@ -115,6 +123,7 @@ class DeviceRequestIn(BaseModel):
 class UninstallIn(BaseModel):
     parent_password: str = Field(min_length=1, max_length=256)
     reason: str = Field(default="", max_length=200)
+    totp_code: str = Field(default="", max_length=8)
 
 
 @router.post("/heartbeat")
@@ -219,9 +228,12 @@ def ingest_events(
         if not oldest <= ts <= newest:
             rejected += 1
             continue
-        # Không tin child_id/device_id do agent gửi: lấy từ token (chống giả mạo chéo)
-        db.add(
-            Event(
+        # Dùng INSERT ... ON CONFLICT DO NOTHING từng dòng: nếu 1 sự kiện bị race trùng khóa,
+        # chỉ riêng dòng đó tính là duplicate thay vì rollback cả lô làm mất các sự kiện hợp lệ khác.
+        # Không tin child_id/device_id do agent gửi: lấy từ token (chống giả mạo chéo).
+        res = db.execute(
+            sqlite_insert(Event)
+            .values(
                 idempotency_key=ev.idempotency_key,
                 ts=ts,
                 device_id=device.id,
@@ -231,14 +243,13 @@ def ingest_events(
                 duration_sec=int(ev.duration_sec),
                 policy_id=ev.policy_id[:32],
             )
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
         )
-        accepted += 1
-    try:
-        db.commit()
-    except IntegrityError:
-        # Hai lô song song chứa cùng khóa mới: lô sau coi như trùng (idempotent), không 500
-        db.rollback()
-        return {"ok": True, "accepted": 0, "duplicates": len(body.events), "rejected": 0}
+        if (res.rowcount or 0) == 1:
+            accepted += 1
+        else:
+            duplicates += 1
+    db.commit()
     return {"ok": True, "accepted": accepted, "duplicates": duplicates, "rejected": rejected}
 
 
@@ -300,22 +311,77 @@ def list_device_requests(
 
 
 @router.post("/device/uninstall")
-def lawful_uninstall(
+async def lawful_uninstall(
     body: UninstallIn,
     request: Request,
     device: Device = Depends(require_device),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    settings = get_settings()
     enforce_rate_limit(request, f"uninstall:{device.id}", 5)
     child = db.get(Child, device.child_id)
-    parent = db.get(User, child.parent_id)
-    if parent is None or not verify_password(parent.password_hash, body.parent_password):
+    parent = db.get(User, child.parent_id) if child is not None else None
+    if parent is not None:
+        enforce_rate_limit(request, f"uninstall_parent:{parent.id}", 5)
+    now = utcnow()
+    if parent is not None and parent.locked_until and parent.locked_until > now:
+        minutes = max(1, int((parent.locked_until - now).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status.HTTP_423_LOCKED,
+            f"Tài khoản phụ huynh tạm khóa do nhập sai nhiều lần. Thử lại sau {minutes} phút.",
+        )
+    pw_ok = (
+        await run_in_threadpool(verify_password, parent.password_hash, body.parent_password)
+        if parent is not None
+        else False
+    )
+    if parent is None or not pw_ok:
+        if parent is not None:
+            parent.failed_login_count += 1
+            if parent.failed_login_count >= settings.login_max_failures:
+                parent.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
+                parent.failed_login_count = 0
+                audit(
+                    db,
+                    request=request,
+                    actor=parent,
+                    action="account_locked",
+                    target_type="user",
+                    target_id=parent.id,
+                    new_value={"locked_until": iso(parent.locked_until)},
+                )
         audit(db, request=request, actor=None, actor_label=f"agent:{device.id}",
-              action="uninstall_denied", target_type="device", target_id=device.id, child_id=child.id)
+              action="uninstall_denied", target_type="device", target_id=device.id,
+              child_id=child.id if child else device.child_id)
         db.commit()
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Mật khẩu phụ huynh không đúng.")
+
+    if parent.totp_enabled and parent.totp_secret_enc:
+        if not consume_totp(parent, body.totp_code, db=db):
+            parent.failed_login_count += 1
+            if parent.failed_login_count >= settings.login_max_failures:
+                parent.locked_until = now + timedelta(seconds=settings.login_lockout_sec)
+                parent.failed_login_count = 0
+                audit(
+                    db,
+                    request=request,
+                    actor=parent,
+                    action="account_locked",
+                    target_type="user",
+                    target_id=parent.id,
+                    new_value={"locked_until": iso(parent.locked_until)},
+                )
+            audit(db, request=request, actor=None, actor_label=f"agent:{device.id}",
+                  action="uninstall_denied", target_type="device", target_id=device.id,
+                  child_id=child.id if child else device.child_id)
+            db.commit()
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Cần mã xác thực 2 yếu tố (TOTP) hợp lệ và chưa qua sử dụng.")
+
+    parent.failed_login_count = 0
+    parent.locked_until = None
     audit(db, request=request, actor=None, actor_label=f"agent:{device.id}",
           action="uninstall_authorized", target_type="device", target_id=device.id,
-          child_id=child.id, new_value={"reason_provided": bool(body.reason)})  # không lưu lý do dạng rõ trong audit 365 ngày
+          child_id=child.id if child else device.child_id,
+          new_value={"reason_provided": bool(body.reason)})  # không lưu lý do dạng rõ trong audit 365 ngày
     db.commit()
     return {"ok": True, "authorized": True}

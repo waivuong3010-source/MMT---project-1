@@ -21,11 +21,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import Child, Device, EnrollCode, User, utcnow
+from app.models import Child, Device, DeviceToken, EnrollCode, User, utcnow
 from app.security import (
     AuthContext,
     client_ip,
-    device_from_token,
+    device_and_token_from_raw,
     encrypt_field,
     enforce_rate_limit,
     get_owned_child,
@@ -159,9 +159,12 @@ def create_child(
 ):
     if ctx.role != "parent":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ phụ huynh được tạo hồ sơ trẻ.")
+    clean_name = body.display_name.strip()
+    if not clean_name:
+        raise HTTPException(422, "Tên hiển thị của trẻ không được để trống.")
     if body.age_group not in AGE_GROUPS:
         raise HTTPException(422, "age_group không hợp lệ")
-    child = create_child_profile(db, ctx.user, body.display_name.strip(), body.age_group, request)
+    child = create_child_profile(db, ctx.user, clean_name, body.age_group, request)
     return serialize_child(db, child)
 
 
@@ -236,15 +239,19 @@ def enroll(body: EnrollIn, request: Request, db: Session = Depends(get_db)):
     tokens = issue_device_tokens(db, device)
     child = db.get(Child, rec.child_id)
     pol = get_or_create_policy(db, child)
+    # Không đưa consent_ip vào new_value vì child-view xem được device_enrolled (IP đã có ở AuditLog.ip & Device.consent_ip)
     audit(db, request=request, actor=None, actor_label=f"agent:{device.id}", action="device_enrolled",
           target_type="device", target_id=device.id, child_id=rec.child_id,
-          new_value={"consent_by": rec.created_by, "consent_ip": rec.created_ip})
+          new_value={"consent_by": rec.created_by, "device_name": device.name})
     db.commit()
     return {
         "device_id": device.id,
         "child_id": rec.child_id,
+        "child_name": child_display_name(child) if child is not None else "Em",
         "policy_id": pol.id,
         "latest_policy_version": pol.version,
+        # Cấp phát 1 lần qua HTTPS/TLS khi ghép đôi bằng mã hợp lệ để Agent luôn khớp khóa HMAC với Server
+        "hmac_secret": get_settings().policy_hmac_secret,
         **tokens,
     }
 
@@ -252,10 +259,21 @@ def enroll(body: EnrollIn, request: Request, db: Session = Depends(get_db)):
 @router.post("/enroll/refresh")
 def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
     enforce_rate_limit(request, "refresh", 30)
-    device = device_from_token(db, body.refresh_token, kind="refresh")
-    if device is None:
+    pair = device_and_token_from_raw(db, body.refresh_token, kind="refresh")
+    if pair is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token không hợp lệ hoặc đã thu hồi.")
-    # Xoay vòng: thu hồi toàn bộ token cũ của thiết bị rồi cấp cặp mới
+    device, tok = pair
+    now = utcnow()
+    # Thu hồi nguyên tử refresh token hiện tại: chống 2 yêu cầu đồng thời xoay vòng trùng
+    claimed = db.execute(
+        update(DeviceToken)
+        .where(DeviceToken.id == tok.id, DeviceToken.revoked_at.is_(None), DeviceToken.expires_at > now)
+        .values(revoked_at=now)
+    )
+    if (claimed.rowcount or 0) != 1:
+        db.rollback()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token không hợp lệ hoặc đã thu hồi.")
+    # Xoay vòng: thu hồi mọi token cũ còn lại của thiết bị rồi cấp cặp mới
     revoke_device_tokens(db, device.id)
     tokens = issue_device_tokens(db, device)
     db.commit()

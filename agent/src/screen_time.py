@@ -13,6 +13,7 @@ from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
 
 IDLE_THRESHOLD_SEC = 300.0  # > 5 phút không thao tác thì không tính giờ
+MAX_REAL_TICK_ELAPSED_SEC = 300.0  # Chặn nhảy vọt thời lượng sau khi máy thức dậy từ sleep/hibernate
 CLOCK_SKEW_THRESHOLD_SEC = 120.0  # Lệch > 2 phút so với server -> cảnh báo M6
 GRACE_PERIOD_SEC = 60.0
 EYE_BREAK_INTERVAL_SEC = 20 * 60.0  # Quy tắc nghỉ mắt 20-20-20 (F3 CÓ THÌ TỐT)
@@ -25,14 +26,22 @@ def get_windows_idle_seconds() -> float:
         return 0.0
     try:
         import ctypes
+        from ctypes import wintypes
 
         class LASTINPUTINFO(ctypes.Structure):
             _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+        user32.GetLastInputInfo.restype = wintypes.BOOL
+        kernel32.GetTickCount64.argtypes = []
+        kernel32.GetTickCount64.restype = ctypes.c_uint64
+
         lii = LASTINPUTINFO()
         lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-            now_ms = ctypes.windll.kernel32.GetTickCount64() & 0xFFFFFFFF
+        if user32.GetLastInputInfo(ctypes.byref(lii)):
+            now_ms = int(kernel32.GetTickCount64()) & 0xFFFFFFFF
             millis = (now_ms - lii.dwTime) & 0xFFFFFFFF
             return max(0.0, millis / 1000.0)
     except Exception:
@@ -41,7 +50,7 @@ def get_windows_idle_seconds() -> float:
 
 
 def is_windows_session_locked() -> bool:
-    """Kiểm tra máy tính Windows có đang khóa màn hình (Win+L) hoặc ngắt kết nối phiên."""
+    """Kiểm tra máy tính Windows có đang khóa màn hình (Win+L) hoặc ngắt kết nối phiên (kể cả Session 0)."""
     if sys.platform != "win32":
         return False
     try:
@@ -52,19 +61,54 @@ def is_windows_session_locked() -> bool:
         wtsapi32 = ctypes.windll.wtsapi32
         user32 = ctypes.windll.user32
 
-        active_sid = kernel32.WTSGetActiveConsoleSessionId()
+        kernel32.WTSGetActiveConsoleSessionId.argtypes = []
+        kernel32.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+        kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+        wtsapi32.WTSQuerySessionInformationW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+        wtsapi32.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        wtsapi32.WTSFreeMemory.restype = None
+        user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        user32.OpenInputDesktop.restype = wintypes.HANDLE
+        user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+        user32.CloseDesktop.restype = wintypes.BOOL
+
+        active_sid = int(kernel32.WTSGetActiveConsoleSessionId())
         if active_sid == 0xFFFFFFFF:
             return True
 
         buf = ctypes.c_void_p()
         bytes_ret = wintypes.DWORD()
-        if wtsapi32.WTSQuerySessionInformationW(0, active_sid, 8, ctypes.byref(buf), ctypes.byref(bytes_ret)):
+        if wtsapi32.WTSQuerySessionInformationW(None, active_sid, 8, ctypes.byref(buf), ctypes.byref(bytes_ret)):
             try:
                 connect_state = ctypes.cast(buf, ctypes.POINTER(ctypes.c_int)).contents.value
                 if connect_state != 0:  # 0 == WTSActive
                     return True
             finally:
                 wtsapi32.WTSFreeMemory(buf)
+
+        # Kiểm tra SessionFlags qua WTSSessionInfoEx (class 25) -> phát hiện chính xác Win+L ngay cả trong Session 0
+        # WTSINFOEXW: Level (DWORD @ 0), Data.WTSINFOEX_LEVEL1_W: SessionId (4), SessionState (8), SessionFlags (12)
+        buf_ex = ctypes.c_void_p()
+        bytes_ex = wintypes.DWORD()
+        if wtsapi32.WTSQuerySessionInformationW(None, active_sid, 25, ctypes.byref(buf_ex), ctypes.byref(bytes_ex)):
+            try:
+                if bytes_ex.value >= 16:
+                    level = ctypes.cast(buf_ex, ctypes.POINTER(ctypes.c_uint32))[0]
+                    if level == 1:
+                        session_flags = ctypes.cast(buf_ex, ctypes.POINTER(ctypes.c_long))[3]
+                        # Windows 8/10/11: WTS_SESSIONSTATE_LOCK == 0, WTS_SESSIONSTATE_UNLOCK == 1
+                        if session_flags == 0:
+                            return True
+            finally:
+                wtsapi32.WTSFreeMemory(buf_ex)
 
         cur_sid = wintypes.DWORD()
         if kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(cur_sid)) and cur_sid.value != 0:
@@ -86,14 +130,25 @@ def lock_windows_workstation() -> bool:
         from ctypes import wintypes
 
         kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        wtsapi32 = ctypes.windll.wtsapi32
+        kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+        kernel32.WTSGetActiveConsoleSessionId.argtypes = []
+        kernel32.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+        user32.LockWorkStation.argtypes = []
+        user32.LockWorkStation.restype = wintypes.BOOL
+        wtsapi32.WTSDisconnectSession.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL]
+        wtsapi32.WTSDisconnectSession.restype = wintypes.BOOL
+
         cur_sid = wintypes.DWORD()
         if kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(cur_sid)) and cur_sid.value != 0:
-            return bool(ctypes.windll.user32.LockWorkStation())
+            return bool(user32.LockWorkStation())
 
-        # Trong Session 0 (LocalSystem Service), ngắt phiên console hoặc chạy tsdiscon sẽ đưa về màn hình khóa
-        active_sid = kernel32.WTSGetActiveConsoleSessionId()
+        # Trong Session 0 (LocalSystem Service), ngắt phiên console để đưa về màn hình khóa
+        active_sid = int(kernel32.WTSGetActiveConsoleSessionId())
         if active_sid != 0xFFFFFFFF:
-            return bool(ctypes.windll.wtsapi32.WTSDisconnectSession(0, active_sid, False))
+            return bool(wtsapi32.WTSDisconnectSession(None, active_sid, False))
     except Exception:
         pass
     return False
@@ -124,6 +179,7 @@ class ScreenTimeTracker:
         wall_clock_fn: Callable[[], float] = time.time,
         idle_fn: Callable[[], float] = get_windows_idle_seconds,
         eye_break_interval_sec: float = EYE_BREAK_INTERVAL_SEC,
+        max_tick_elapsed_sec: float | None = None,
     ) -> None:
         self._store = store
         self._enforcer = enforcer
@@ -131,17 +187,29 @@ class ScreenTimeTracker:
         self._wall_clock_fn = wall_clock_fn
         self._idle_fn = idle_fn
         self._eye_break_interval_sec = max(1.0, float(eye_break_interval_sec))
+        self._max_tick_elapsed_sec: float | None = (
+            float(max_tick_elapsed_sec)
+            if max_tick_elapsed_sec is not None
+            else (MAX_REAL_TICK_ELAPSED_SEC if clock_fn is time.monotonic else None)
+        )
 
-        self._clock_offset_sec: float = 0.0
-        self._clock_tampered: bool = False
+        self._clock_offset_sec: float = float(store.get_state("clock_offset_sec", "0") or 0.0)
+        self._clock_tampered: bool = abs(self._clock_offset_sec) > CLOCK_SKEW_THRESHOLD_SEC
+        self._synced_server_utc: float | None = None
+        self._synced_mono: float | None = None
+        self._boot_mono: float = self._clock_fn()
+        stored_watermark = float(store.get_state("last_known_utc", "0") or 0.0)
+        initial_wall = self._wall_clock_fn() + self._clock_offset_sec
+        self._boot_utc_floor: float = max(initial_wall, stored_watermark)
+        self._last_watermark_persist_mono: float = self._boot_mono
+
         self._last_tick: float | None = None
         self._used_seconds: float = float(store.get_state("used_seconds_today", "0") or 0.0)
         self._bonus_seconds: float = float(store.get_state("bonus_seconds_today", "0") or 0.0)
         self._last_reward_bonus_min: int = 0
-        self._current_date: str = store.get_state("usage_date") or self._local_date_str()
         self._sent_warnings: set[int] = set()
         self._grace_start_monotonic: float | None = None
-        self._force_locked: bool = False
+        self._force_locked: bool = store.get_state("force_locked", "0") == "1"
         self._active_since_eye_break_sec: float = 0.0
         self._eye_break_due: bool = False
 
@@ -154,6 +222,25 @@ class ScreenTimeTracker:
         self._group_sent_warnings: dict[str, set[int]] = {}
         self._pending_group_warnings: list[dict[str, Any]] = []
 
+        # Luôn lưu usage_date ngay khi khởi tạo; nếu đã bước sang ngày mới kể từ lần chạy trước -> reset bộ đếm
+        today_str = self._local_date_str()
+        stored_date = store.get_state("usage_date")
+        if not stored_date:
+            self._current_date = today_str
+            store.set_state("usage_date", today_str)
+        elif today_str > stored_date:
+            self._current_date = today_str
+            self._used_seconds = 0.0
+            self._bonus_seconds = 0.0
+            self._group_used_seconds.clear()
+            store.set_state("usage_date", today_str)
+            store.set_state("used_seconds_today", "0")
+            store.set_state("bonus_seconds_today", "0")
+            store.set_json_state("app_group_used_seconds", {})
+        else:
+            # Nếu đồng hồ bị lùi về ngày trước stored_date, giữ nguyên stored_date (không reset về 0)
+            self._current_date = stored_date
+
     @property
     def current_date(self) -> str:
         return self._current_date
@@ -162,10 +249,22 @@ class ScreenTimeTracker:
     def clock_tampered(self) -> bool:
         return self._clock_tampered
 
+    def effective_utc_ts(self) -> float:
+        """Mốc thời gian UTC neo theo đồng hồ đơn điệu (chống lùi đồng hồ Windows)."""
+        now_mono = self._clock_fn()
+        if self._synced_server_utc is not None and self._synced_mono is not None:
+            ts = self._synced_server_utc + max(0.0, now_mono - self._synced_mono)
+        else:
+            raw_ts = self._wall_clock_fn() + self._clock_offset_sec
+            mono_floor = self._boot_utc_floor + max(0.0, now_mono - self._boot_mono)
+            ts = max(raw_ts, mono_floor)
+            if raw_ts + CLOCK_SKEW_THRESHOLD_SEC < mono_floor:
+                self._clock_tampered = True
+        return ts
+
     def effective_utc_dt(self) -> datetime:
         """Thời điểm UTC đã hiệu chỉnh theo server_utc_ts (chống lùi đồng hồ)."""
-        ts = self._wall_clock_fn() + self._clock_offset_sec
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
+        return datetime.fromtimestamp(self.effective_utc_ts(), tz=timezone.utc)
 
     def _effective_local_dt(self) -> datetime:
         return self.effective_utc_dt().astimezone()
@@ -176,21 +275,40 @@ class ScreenTimeTracker:
     def sync_server_time(self, server_utc_ts: float) -> bool:
         """Đối chiếu đồng hồ cục bộ với server_utc_ts (M6). Trả về True nếu phát hiện lệch lớn."""
         local_ts = self._wall_clock_fn()
-        skew = server_utc_ts - local_ts
+        now_mono = self._clock_fn()
+        srv_ts = float(server_utc_ts)
+        skew = srv_ts - local_ts
         self._clock_offset_sec = skew
+        self._synced_server_utc = srv_ts
+        self._synced_mono = now_mono
+        self._boot_utc_floor = max(self._boot_utc_floor, srv_ts)
+        self._boot_mono = now_mono
         self._clock_tampered = abs(skew) > CLOCK_SKEW_THRESHOLD_SEC
+        self._store.set_state("clock_offset_sec", f"{skew:.2f}")
+        self._store.set_state("last_known_utc", f"{srv_ts:.2f}")
+        self._last_watermark_persist_mono = now_mono
         return self._clock_tampered
 
     def add_bonus_minutes(self, minutes: int) -> None:
         """Cộng thêm phút khi phụ huynh duyệt xin thêm giờ hoặc gửi ADD_15_MIN."""
-        self._bonus_seconds += max(0, minutes) * 60.0
+        extra_sec = max(0, int(minutes)) * 60.0
+        now_local = self._effective_local_dt()
+        base_quota = self._enforcer.get_daily_quota_minutes(now_local) * 60.0
+        reward_sec = self._enforcer.get_reward_bonus_minutes(self._local_date_str()) * 60.0
+        current_quota = base_quota + self._bonus_seconds + reward_sec
+        # Nếu đã dùng quá hạn mức trước đó, bù phần vượt để trẻ luôn nhận đủ số phút được cộng thêm
+        if self._used_seconds > current_quota:
+            extra_sec += self._used_seconds - current_quota
+        self._bonus_seconds += extra_sec
         self._grace_start_monotonic = None
         self._force_locked = False
         self._sent_warnings.clear()
         self._store.set_state("bonus_seconds_today", str(self._bonus_seconds))
+        self._store.set_state("force_locked", "0")
 
     def set_force_locked(self, locked: bool) -> None:
-        self._force_locked = locked
+        self._force_locked = bool(locked)
+        self._store.set_state("force_locked", "1" if self._force_locked else "0")
 
     def reset_for_wipe(self) -> None:
         """Đặt lại trạng thái bộ đếm trong bộ nhớ khi nhận lệnh WIPE_LOCAL_DATA."""
@@ -206,6 +324,12 @@ class ScreenTimeTracker:
         self._active_since_eye_break_sec = 0.0
         self._eye_break_due = False
         self._last_tick = self._clock_fn()
+        self._current_date = self._local_date_str()
+        self._store.set_state("usage_date", self._current_date)
+        self._store.set_state("used_seconds_today", "0")
+        self._store.set_state("bonus_seconds_today", "0")
+        self._store.set_state("force_locked", "0")
+        self._store.set_json_state("app_group_used_seconds", {})
 
     def pop_eye_break_reminder(self) -> bool:
         """Trả về True một lần khi đến mốc nhắc nghỉ mắt 20-20-20 (F3)."""
@@ -270,8 +394,13 @@ class ScreenTimeTracker:
     ) -> tuple[ScreenTimeStatus, list[int]]:
         """Cập nhật bộ đếm theo monotonic clock. Trả về (trạng thái, danh sách mốc cảnh báo mới)."""
         now_mono = self._clock_fn()
+        if (now_mono - self._last_watermark_persist_mono) >= 60.0:
+            self._last_watermark_persist_mono = now_mono
+            self._store.set_state("last_known_utc", f"{self.effective_utc_ts():.2f}")
+
         today = self._local_date_str()
-        if today != self._current_date:
+        # Chỉ reset khi thực sự sang ngày mới (>); lùi đồng hồ về ngày cũ KHÔNG được xóa used_seconds_today
+        if today > self._current_date:
             self._current_date = today
             self._used_seconds = 0.0
             self._bonus_seconds = 0.0
@@ -298,6 +427,9 @@ class ScreenTimeTracker:
 
         if self._last_tick is not None:
             elapsed = max(0.0, now_mono - self._last_tick)
+            if self._max_tick_elapsed_sec is not None and elapsed > self._max_tick_elapsed_sec:
+                # Máy vừa thức dậy từ chế độ ngủ/ngủ đông -> không tính dồn khoảng thời gian máy tắt
+                elapsed = 0.0
             idle_sec = external_idle_seconds if external_idle_seconds is not None else self._idle_fn()
             if paused or is_session_locked or idle_sec > IDLE_THRESHOLD_SEC:
                 # Nghỉ tay / khóa máy / tạm nghỉ: mắt đã được nghỉ -> đặt lại bộ đếm 20-20-20

@@ -1,4 +1,4 @@
-"""Script đo hiệu năng thực tế cho Phụ lục M4 (tối thiểu N >= 30 mẫu mỗi phép đo).
+r"""Script đo hiệu năng thực tế cho Phụ lục M4 (tối thiểu N >= 30 mẫu mỗi phép đo).
 
 Đo lường trực tiếp trên hệ thống OGK đang chạy:
 1. CPU (%) & RAM RSS (MB) của OGK-Agent (service.py + tray_ui.py) lúc rảnh và lúc cao điểm.
@@ -264,6 +264,7 @@ def measure_peak_load(
 
 def _build_ssl_context(ca_path: Path) -> ssl.SSLContext:
     ctx = ssl.create_default_context(cafile=str(ca_path))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
 
@@ -293,8 +294,8 @@ def measure_policy_sync_latency(
         enforcer = PolicyEnforcer(tmp_store, hmac_secret)
         dns_engine = DNSProxyEngine(tmp_store, enforcer)
         try:
-            with httpx.Client(base_url=server_url, verify=ssl_ctx, timeout=10.0) as parent_cli, \
-                 httpx.Client(base_url=server_url, verify=ssl_ctx, timeout=10.0) as agent_cli:
+            with httpx.Client(base_url=server_url, verify=ssl_ctx, timeout=10.0, trust_env=False) as parent_cli, \
+                 httpx.Client(base_url=server_url, verify=ssl_ctx, timeout=10.0, trust_env=False) as agent_cli:
 
                 csrf_r = parent_cli.get("/auth/csrf")
                 csrf_r.raise_for_status()
@@ -311,24 +312,25 @@ def measure_policy_sync_latency(
                 login_r.raise_for_status()
                 csrf_token = login_r.json()["csrf_token"]
 
-                cur_r = parent_cli.get(f"/policies/{child_id}")
-                cur_r.raise_for_status()
-                orig_policy = cur_r.json()
-                orig_quota = int(orig_policy.get("daily_quota_weekday_min", 90))
-                alt_quota = orig_quota + 1 if orig_quota < 1440 else orig_quota - 1
-
-                agent_headers = {"Authorization": f"Bearer {access_token}"}
-                # Kiểm tra nhanh Bearer token còn hạn hay chưa
-                probe_r = agent_cli.get("/policy", headers=agent_headers)
-                if probe_r.status_code == 401:
-                    raise RuntimeError(
-                        "access_token trong agent.db vừa hết hạn 15 phút; hãy đợi Service đồng bộ 1 nhịp (<60s) rồi chạy lại."
-                    )
-                probe_r.raise_for_status()
-
-                e2e_apply_ms: list[float] = []
-                heartbeat_ms: list[float] = []
+                orig_quota: int | None = None
                 try:
+                    cur_r = parent_cli.get(f"/policies/{child_id}")
+                    cur_r.raise_for_status()
+                    orig_policy = cur_r.json()
+                    orig_quota = int(orig_policy.get("daily_quota_weekday_min", 90))
+                    alt_quota = orig_quota + 1 if orig_quota < 1440 else orig_quota - 1
+
+                    agent_headers = {"Authorization": f"Bearer {access_token}"}
+                    # Kiểm tra nhanh Bearer token còn hạn hay chưa
+                    probe_r = agent_cli.get("/policy", headers=agent_headers)
+                    if probe_r.status_code == 401:
+                        raise RuntimeError(
+                            "access_token trong agent.db vừa hết hạn 15 phút; hãy đợi Service đồng bộ 1 nhịp (<60s) rồi chạy lại."
+                        )
+                    probe_r.raise_for_status()
+
+                    e2e_apply_ms: list[float] = []
+                    heartbeat_ms: list[float] = []
                     for idx in range(samples):
                         next_quota = alt_quota if idx % 2 == 0 else orig_quota
                         t0 = time.perf_counter()
@@ -370,13 +372,19 @@ def measure_policy_sync_latency(
                         hb_r.raise_for_status()
                         heartbeat_ms.append((time.perf_counter() - t_hb) * 1000.0)
                 finally:
-                    # Khôi phục đúng hạn mức ban đầu cho hồ sơ trẻ
-                    parent_cli.put(
-                        f"/policies/{child_id}",
-                        headers={"X-CSRF-Token": csrf_token},
-                        json={"daily_quota_weekday_min": orig_quota},
-                    )
-                    parent_cli.post("/auth/logout", headers={"X-CSRF-Token": csrf_token})
+                    if orig_quota is not None:
+                        try:
+                            parent_cli.put(
+                                f"/policies/{child_id}",
+                                headers={"X-CSRF-Token": csrf_token},
+                                json={"daily_quota_weekday_min": orig_quota},
+                            )
+                        except Exception:
+                            pass
+                    try:
+                        parent_cli.post("/auth/logout", headers={"X-CSRF-Token": csrf_token})
+                    except Exception:
+                        pass
 
             return {
                 "child_id": child_id,

@@ -44,7 +44,7 @@ python -m seed.seed_data
 python run_server.py
 ```
 Mở `https://localhost:8443/login` (trình duyệt cần tin cậy `agent\certs\ca.crt`, hoặc bỏ qua cảnh báo khi thử).
-Tài liệu API tương tác: `https://localhost:8443/docs`. Agent phải dùng **cùng** `OGK_HMAC_SECRET` với server.
+Tài liệu API tương tác: `https://localhost:8443/docs`. Khi Agent ghép đôi (`--enroll`), OGK-Server sẽ cấp phát tự động khóa `hmac_secret` qua kênh TLS được ghim chứng chỉ (vẫn có thể ghi đè thủ công bằng `OGK_HMAC_SECRET` nếu muốn).
 
 ### 4.2. Cài đặt và chạy OGK-Agent trên Windows
 Xem chi tiết tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
@@ -53,22 +53,22 @@ cd agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# 1) Thiết lập OGK_HMAC_SECRET (khớp với OGK-Server) và ghép đôi bằng mã 8 ký tự tạo từ Dashboard:
-$env:OGK_HMAC_SECRET = "<khớp-với-server>"
-python -m src.service --enroll <MA_8_KY_TU>
-# 2) Chạy Agent ở chế độ console (hoặc cài Windows Service bằng `python -m src.service install`):
+# 1) Chạy Agent ở chế độ console (hoặc cài Windows Service bằng `python -m src.service install`):
 python -m src.service --console
-# 3) Khởi chạy Tray UI trong phiên người dùng (User Session, không cần Admin):
+# 2) Khởi chạy Tray UI và/hoặc Màn hình chính Child App trong phiên người dùng (User Session, không cần Admin):
 python src\tray_ui.py
+python src\child_app.py
+# -> Có thể nhập trực tiếp mã ghép đôi 8 ký tự trên giao diện Child App (hoặc qua CLI: `python -m src.service --enroll <MA_8_KY_TU>`).
 # (Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa có Service):
 python src\tray_ui.py --demo
+python src\child_app.py --demo
 ```
 
 ### 4.3. Chạy kiểm thử tự động (Unit Tests + Integration Scenarios)
 ```powershell
 # Cài đủ phụ thuộc của server + agent để chạy cả test server (nếu thiếu, test server tự skip)
 pip install -r server/requirements.txt dnslib psutil
-# Cách 1: Dùng pytest
+# Cách 1: Dùng pytest (khuyến nghị — chạy đủ 157/157 unit & integration tests trên 19 tệp)
 pytest tests/ -v
 
 # Cách 2: unittest có sẵn của Python — CHỈ chạy được các test dạng unittest.TestCase (Dashboard/Tray);

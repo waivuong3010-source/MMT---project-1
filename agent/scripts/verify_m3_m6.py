@@ -1,4 +1,4 @@
-"""Script kiểm chứng thực nghiệm M3 (đường vòng) và M6 (đồng bộ thời gian) an toàn trên máy thật.
+r"""Script kiểm chứng thực nghiệm M3 (đường vòng) và M6 (đồng bộ thời gian) an toàn trên máy thật.
 
 Không chỉnh đồng hồ hệ thống Windows thật và không sửa cấu hình Wi-Fi/ProgramData.
 Chạy khi OGK-Server (https://localhost:8443) đang mở:
@@ -104,7 +104,8 @@ def verify_m6_clock_tamper(
             pol_ver = store.get_policy_version()
             if access_token:
                 ctx = ssl.create_default_context(cafile=str(ca_path))
-                with httpx.Client(base_url=server_url, verify=ctx, timeout=5.0) as cli:
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                with httpx.Client(base_url=server_url, verify=ctx, timeout=5.0, trust_env=False) as cli:
                     def post_hb(tok: str, agent_ts: float) -> httpx.Response:
                         return cli.post(
                             "/heartbeat",
@@ -182,44 +183,47 @@ def verify_m3_bypass_vectors(db_path: Path) -> dict[str, Any]:
     # 2. DoH Canary & Endpoints qua DNSProxyEngine
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_store = LocalStore(Path(tmp_dir) / "m3.db")
-        enforcer = PolicyEnforcer(tmp_store, "lab-secret")
-        real_store = LocalStore(db_path)
-        cached_policy = real_store.get_policy()
-        hmac_sec = real_store.get_state("hmac_secret") or "lab-secret"
-        real_store.close()
-
-        if cached_policy:
-            enforcer = PolicyEnforcer(tmp_store, hmac_sec)
-            enforcer.apply_policy(cached_policy)
-
-        engine = DNSProxyEngine(
-            tmp_store,
-            enforcer,
-            category_blocked_domains=set((cached_policy or {}).get("category_blocked_domains", [])),
-            upstream_fn=lambda q: DNSRecord.parse(q).reply().pack(),
-        )
-        doh_results = {}
-        for dom in ("use-application-dns.net", "mask.icloud.com", "dns.google", "cloudflare-dns.com", "dns.quad9.net"):
-            resp = DNSRecord.parse(engine.handle_query(DNSRecord.question(dom, "A").pack()))
-            doh_results[dom] = RCODE.get(resp.header.rcode, str(resp.header.rcode))
-
-        # 3. Đổi tên file thực thi .exe -> vẫn bị bắt qua SHA-256 (dùng DB riêng tránh chặn anti-rollback v1 < v68)
         app_store = LocalStore(Path(tmp_dir) / "m3_app.db")
-        fake_exe = Path(tmp_dir) / "notepad_renamed.exe"
-        fake_exe.write_bytes(b"MZ-simulated-vpn-binary-for-m3-test")
-        sha = compute_file_sha256(fake_exe) or ""
-        test_pol = {
-            "policy_id": "pol_m3_app",
-            "policy_version": 1,
-            "child_id": "child_test",
-            "blocked_apps": [{"name": "vpn_client.exe", "sha256": sha}],
-        }
-        test_pol["signature_hmac"] = compute_policy_hmac(test_pol, hmac_sec)
-        app_enforcer = PolicyEnforcer(app_store, hmac_sec)
-        assert app_enforcer.apply_policy(test_pol)
-        renamed_blocked, renamed_reason = app_enforcer.is_app_blocked("notepad_renamed.exe", sha)
-        app_store.close()
-        tmp_store.close()
+        try:
+            real_store = LocalStore(db_path)
+            try:
+                cached_policy = real_store.get_policy()
+                hmac_sec = real_store.get_state("hmac_secret") or "lab-secret"
+            finally:
+                real_store.close()
+
+            enforcer = PolicyEnforcer(tmp_store, hmac_sec)
+            if cached_policy:
+                enforcer.apply_policy(cached_policy)
+
+            engine = DNSProxyEngine(
+                tmp_store,
+                enforcer,
+                category_blocked_domains=set((cached_policy or {}).get("category_blocked_domains", [])),
+                upstream_fn=lambda q: DNSRecord.parse(q).reply().pack(),
+            )
+            doh_results = {}
+            for dom in ("use-application-dns.net", "mask.icloud.com", "dns.google", "cloudflare-dns.com", "dns.quad9.net"):
+                resp = DNSRecord.parse(engine.handle_query(DNSRecord.question(dom, "A").pack()))
+                doh_results[dom] = RCODE.get(resp.header.rcode, str(resp.header.rcode))
+
+            # 3. Đổi tên file thực thi .exe -> vẫn bị bắt qua SHA-256 (dùng DB riêng tránh chặn anti-rollback v1 < v68)
+            fake_exe = Path(tmp_dir) / "notepad_renamed.exe"
+            fake_exe.write_bytes(b"MZ-simulated-vpn-binary-for-m3-test")
+            sha = compute_file_sha256(fake_exe) or ""
+            test_pol = {
+                "policy_id": "pol_m3_app",
+                "policy_version": 1,
+                "child_id": "child_test",
+                "blocked_apps": [{"name": "vpn_client.exe", "sha256": sha}],
+            }
+            test_pol["signature_hmac"] = compute_policy_hmac(test_pol, hmac_sec)
+            app_enforcer = PolicyEnforcer(app_store, hmac_sec)
+            assert app_enforcer.apply_policy(test_pol)
+            renamed_blocked, renamed_reason = app_enforcer.is_app_blocked("notepad_renamed.exe", sha)
+        finally:
+            app_store.close()
+            tmp_store.close()
 
     # 4. DoT (TCP 853) & truy cập IP trực tiếp (TCP 443)
     dot_open, dot_msg = _check_tcp_reachable("8.8.8.8", 853)

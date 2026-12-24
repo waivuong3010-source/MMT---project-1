@@ -355,10 +355,16 @@ def test_docs_csp_allows_swagger_while_login_stays_strict(tmp_path: Path) -> Non
 
 # --------------------------------------------------------------------------- 2FA (TOTP)
 def _enable_totp(client: TestClient, info: dict) -> str:
+    import time
+
     from app.security import totp_code
 
     secret = client.post("/auth/totp/setup", headers=csrf_headers(info)).json()["secret"]
-    r = client.post("/auth/totp/enable", json={"totp_code": totp_code(secret)}, headers=csrf_headers(info))
+    r = client.post(
+        "/auth/totp/enable",
+        json={"totp_code": totp_code(secret, for_time=time.time() - 30)},
+        headers=csrf_headers(info),
+    )
     assert r.status_code == 200, r.text
     return secret
 

@@ -152,12 +152,18 @@ def create_sample_activity(db: Session, child: Child, days: int = 7) -> None:
     db.commit()
 
 
-def run(reset: bool = False, sample: bool = True) -> dict[str, object]:
+def run(reset: bool = False, sample: bool = True, allow_production: bool = False) -> dict[str, object]:
+    settings = get_settings()
+    if settings.is_production and not allow_production:
+        raise RuntimeError(
+            "Từ chối chạy seed tài khoản demo khi OGK_ENV=production "
+            "(truyền --allow-production nếu thực sự cố ý)."
+        )
     if reset:
-        url = get_settings().database_url
+        url = settings.database_url
         if url.startswith("sqlite:///") and ":memory:" not in url:
             get_engine().dispose()
-            db_file = Path(url.split("sqlite:///", 1)[1])
+            db_file = Path(url.split("sqlite:///", 1)[1].split("?", 1)[0])
             for suffix in ("", "-wal", "-shm"):
                 Path(str(db_file) + suffix).unlink(missing_ok=True)
         else:
@@ -182,8 +188,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Seed dữ liệu demo OGK-Server")
     ap.add_argument("--reset", action="store_true", help="Xóa toàn bộ bảng rồi tạo lại")
     ap.add_argument("--no-sample", action="store_true", help="Không sinh sự kiện mẫu")
+    ap.add_argument("--allow-production", action="store_true", help="Cho phép seed khi OGK_ENV=production")
     args = ap.parse_args()
-    res = run(reset=args.reset, sample=not args.no_sample)
+    res = run(reset=args.reset, sample=not args.no_sample, allow_production=args.allow_production)
     print(f"CSDL: {get_settings().database_url}")
     print(f"Đã nạp {res['domain_categories']} tên miền phân loại, {res['children']} hồ sơ trẻ.")
     for role, (u, p) in DEMO_ACCOUNTS.items():

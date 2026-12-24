@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
 import sys
 import time
+from typing import Any
 
 import psutil
 
@@ -68,12 +70,17 @@ class AppController:
         store: LocalStore,
         enforcer: PolicyEnforcer,
         on_block: Callable[[str, str], None] | None = None,
+        now_utc_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._enforcer = enforcer
         self._on_block = on_block
-        # Cache hash theo (exe_path, mtime_ns, size) để giảm tải CPU/I/O
+        self._now_utc_fn = now_utc_fn
+        # Cache hash theo (exe_path, mtime_ns, size) có giới hạn kích thước để giảm tải CPU/I/O
         self._hash_cache: dict[tuple[str, int, int], str] = {}
+
+    def clear_cache(self) -> None:
+        self._hash_cache.clear()
 
     def get_cached_sha256(self, exe_path: str | None) -> str | None:
         if not exe_path:
@@ -85,6 +92,8 @@ class AppController:
                 return self._hash_cache[cache_key]
             sha = compute_file_sha256(exe_path)
             if sha:
+                if len(self._hash_cache) >= 2048:
+                    self._hash_cache.clear()
                 self._hash_cache[cache_key] = sha
             return sha
         except OSError:
@@ -130,11 +139,13 @@ class AppController:
 
                 proc.terminate()
                 try:
-                    proc.wait(timeout=2.0)
+                    proc.wait(timeout=0.5)
                 except Exception:
                     proc.kill()
 
+                ts_dt = self._now_utc_fn() if self._now_utc_fn is not None else datetime.now(timezone.utc)
                 self._store.enqueue_event({
+                    "ts": ts_dt.astimezone(timezone.utc).isoformat(),
                     "device_id": device_id,
                     "child_id": child_id,
                     "type": "blocked_app",
@@ -161,14 +172,20 @@ class ForegroundAppTracker:
         foreground_fn: Callable[[], str | None] = get_foreground_app_name,
         clock_fn: Callable[[], float] = time.monotonic,
         flush_interval_sec: float = 60.0,
+        now_utc_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._enforcer = enforcer
         self._foreground_fn = foreground_fn
         self._clock_fn = clock_fn
         self._flush_interval_sec = flush_interval_sec
+        self._now_utc_fn = now_utc_fn
         self._current_app: str | None = None
         self._started_at: float = 0.0
+
+    def reset(self) -> None:
+        self._current_app = None
+        self._started_at = 0.0
 
     def _record_segment(self, app_name: str, duration_sec: int) -> None:
         if duration_sec < 1:
@@ -177,7 +194,9 @@ class ForegroundAppTracker:
         device_id = self._store.get_state("device_id", "unknown") or "unknown"
         child_id = self._store.get_state("child_id", policy.get("child_id", "unknown")) or "unknown"
         policy_id = policy.get("policy_id", "unknown")
+        ts_dt = self._now_utc_fn() if self._now_utc_fn is not None else datetime.now(timezone.utc)
         self._store.enqueue_event({
+            "ts": ts_dt.astimezone(timezone.utc).isoformat(),
             "device_id": device_id,
             "child_id": child_id,
             "type": "app_stop",

@@ -41,6 +41,7 @@ from app.services import (
     child_display_name,
     dispatch_command,
     get_or_create_policy,
+    notify_policy_sync,
     policy_body,
     publish_policy,
     purge_expired,
@@ -70,9 +71,11 @@ def report_summary(
 
 
 def _csv_safe(value: Any) -> Any:
-    """Chống CSV/Formula injection: tên app/tên miền do máy trẻ gửi có thể bắt đầu bằng = + - @."""
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", chr(9), chr(13)):
-        return "'" + value
+    """Chống CSV/Formula injection: tên app/tên miền do máy trẻ gửi có thể bắt đầu bằng = + - @ hoặc khoảng trắng dẫn trước."""
+    if isinstance(value, str):
+        stripped = value.lstrip(" \t\r\n")
+        if value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@"):
+            return "'" + value
     return value
 
 
@@ -171,6 +174,7 @@ async def decide_request(
                 allowed.add(req.subject)
             publish_policy(db, child=child, changes={"allowed_domains": sorted(allowed)},
                            actor=user, request=request)
+            await notify_policy_sync(child)
             effects = {"allowed_domain": req.subject}
             subject, duration = req.subject or "false_positive", 0
         event_device = req.device_id or (child.devices[0].id if child.devices else None)

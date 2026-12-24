@@ -41,13 +41,19 @@
 {% endif %}
 
 {% if reward_tasks %}
+{% set reward_status_labels = {
+  'assigned': 'Chưa báo xong',
+  'submitted': 'Đang chờ Ba/Mẹ duyệt',
+  'approved': 'Đã nhận thưởng',
+  'rejected': 'Chưa được duyệt'
+} %}
 <section class="card" style="margin-bottom: 1rem;">
   <div class="card-header"><h3>Nhiệm vụ thưởng giờ của em (F1)</h3></div>
   {% for task in reward_tasks %}
     <div class="device-item">
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.5rem;">
         <strong>{{ task.title }} (+{{ task.reward_minutes }} phút)</strong>
-        <span class="badge badge-{{ 'approved' if task.status == 'approved' else ('pending' if task.status in ['assigned', 'submitted'] else 'denied') }}">{{ task.status }}</span>
+        <span class="badge badge-{{ 'approved' if task.status == 'approved' else ('pending' if task.status in ['assigned', 'submitted'] else 'denied') }}">{{ reward_status_labels.get(task.status, task.status) }}</span>
       </div>
       {% if task.status == 'assigned' %}
       <form method="post" action="/child-view/rewards/{{ task.id }}/submit" style="margin-top:0.55rem; display:flex; flex-wrap:wrap; gap:0.5rem;">
@@ -107,6 +113,8 @@
         <tbody>
           {% for app in report.top_apps %}
             <tr><td><code>{{ app.subject }}</code></td><td>{{ app.minutes }} phút</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa ghi nhận ứng dụng nào hôm nay.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -139,6 +147,8 @@
         <tbody>
           {% for dom in report.top_domains %}
             <tr><td><code>{{ dom.subject }}</code></td><td>{{ dom.count }}</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa ghi nhận trang web nào hôm nay.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -158,6 +168,8 @@
             <td>{{ log.actor }}</td>
             <td>{{ log.action }}</td>
           </tr>
+        {% else %}
+          <tr><td colspan="3" class="muted">Chưa có thay đổi nào được ghi nhận.</td></tr>
         {% endfor %}
       </tbody>
     </table>

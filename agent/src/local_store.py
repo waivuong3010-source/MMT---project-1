@@ -24,6 +24,46 @@ VALID_EVENT_TYPES = frozenset({
     "override_granted",
 })
 
+# Các khóa kết nối/ghép đôi & cấu hình hệ thống được GIỮ LẠI khi WIPE_LOCAL_DATA
+# để phụ huynh xóa dữ liệu hoạt động của con mà KHÔNG phải ghép đôi lại máy tính.
+ENROLLMENT_PRESERVED_KEYS: frozenset[str] = frozenset({
+    "device_id",
+    "child_id",
+    "child_name",
+    "device_fingerprint",
+    "access_token",
+    "refresh_token",
+    "hmac_secret",
+    "server_url",
+    "pinned_server_sha256",
+    "ipc_token",
+    "dns_backup_v1",
+})
+
+# Các khóa máy cục bộ giữ lại khi ghép đôi lại (sang trẻ mới hoặc thiết bị mới)
+REENROLL_PRESERVED_KEYS: frozenset[str] = frozenset({
+    "device_fingerprint",
+    "server_url",
+    "pinned_server_sha256",
+    "ipc_token",
+    "dns_backup_v1",
+})
+
+
+def _parse_iso_utc(raw: str) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
 
 class LocalStore:
     """Quản lý SQLite cục bộ cho OGK-Agent (thread-safe, chế độ WAL)."""
@@ -189,6 +229,11 @@ class LocalStore:
             ).fetchone()
             return int(row["policy_version"]) if row is not None else 0
 
+    def clear_policy(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM policy_cache")
+            self._conn.commit()
+
     # --- Hàng đợi sự kiện (F3 / NT2) ---
 
     def enqueue_event(self, event: dict[str, Any]) -> bool:
@@ -252,15 +297,55 @@ class LocalStore:
             return cur.rowcount
 
     def purge_old_sent_events(self, retention_days: int = 90) -> int:
-        """Dọn dẹp cục bộ các sự kiện đã đồng bộ quá hạn lưu trữ (F3)."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+        """Dọn dẹp cục bộ dữ liệu quá hạn lưu trữ (F3): sự kiện, audit cục bộ, cache yêu cầu."""
+        cutoff_dt = datetime.now(timezone.utc) - timedelta(days=retention_days)
+        deleted_events = 0
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM event_queue WHERE sent = 1 AND ts < ?",
-                (cutoff,),
-            )
+            rows = self._conn.execute(
+                "SELECT idempotency_key, ts, sent FROM event_queue"
+            ).fetchall()
+            expired_keys = []
+            for row in rows:
+                dt = _parse_iso_utc(row["ts"])
+                if dt is not None and dt < cutoff_dt:
+                    # Xóa sự kiện đã gửi quá hạn và cả sự kiện chưa gửi quá hạn (server cũng từ chối)
+                    if int(row["sent"]) == 1 or dt < (cutoff_dt - timedelta(days=1)):
+                        expired_keys.append(row["idempotency_key"])
+            if expired_keys:
+                for i in range(0, len(expired_keys), 400):
+                    chunk = expired_keys[i : i + 400]
+                    ph = ",".join("?" for _ in chunk)
+                    cur = self._conn.execute(
+                        f"DELETE FROM event_queue WHERE idempotency_key IN ({ph})",
+                        chunk,
+                    )
+                    deleted_events += cur.rowcount
+
+            # Dọn local_audit_logs & device_requests_cache quá hạn
+            audit_rows = self._conn.execute("SELECT id, ts FROM local_audit_logs").fetchall()
+            old_audit_ids = [
+                r["id"] for r in audit_rows if (dt := _parse_iso_utc(r["ts"])) is not None and dt < cutoff_dt
+            ]
+            if old_audit_ids:
+                for i in range(0, len(old_audit_ids), 400):
+                    chunk = old_audit_ids[i : i + 400]
+                    ph = ",".join("?" for _ in chunk)
+                    self._conn.execute(f"DELETE FROM local_audit_logs WHERE id IN ({ph})", chunk)
+
+            req_rows = self._conn.execute(
+                "SELECT local_id, ts FROM device_requests_cache WHERE synced = 1"
+            ).fetchall()
+            old_req_ids = [
+                r["local_id"] for r in req_rows if (dt := _parse_iso_utc(r["ts"])) is not None and dt < cutoff_dt
+            ]
+            if old_req_ids:
+                for i in range(0, len(old_req_ids), 400):
+                    chunk = old_req_ids[i : i + 400]
+                    ph = ",".join("?" for _ in chunk)
+                    self._conn.execute(f"DELETE FROM device_requests_cache WHERE local_id IN ({ph})", chunk)
+
             self._conn.commit()
-            return cur.rowcount
+            return deleted_events
 
     # --- Nhật ký minh bạch cục bộ (NT5) ---
 
@@ -397,22 +482,12 @@ class LocalStore:
                 """
                 SELECT ts, type, subject, duration_sec
                 FROM event_queue
-                ORDER BY ts DESC
-                LIMIT 5000
                 """
             ).fetchall()
 
         for row in rows:
-            raw_ts = str(row["ts"])
-            if raw_ts.endswith("Z"):
-                raw_ts = raw_ts[:-1] + "+00:00"
-            try:
-                dt = datetime.fromisoformat(raw_ts)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-            except ValueError:
-                continue
-            if dt < start_utc:
+            dt = _parse_iso_utc(row["ts"])
+            if dt is None or dt < start_utc:
                 continue
 
             etype = row["type"]
@@ -440,9 +515,46 @@ class LocalStore:
             "audit_logs": self.get_recent_audit_logs(),
         }
 
-    # --- Xóa toàn bộ dữ liệu cục bộ (WIPE_LOCAL_DATA) ---
+    # --- Xóa dữ liệu cục bộ (WIPE_LOCAL_DATA & đổi hồ sơ trẻ khi ghép đôi lại) ---
+
+    def _vacuum_unlocked(self) -> None:
+        try:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            self._conn.execute("VACUUM;")
+        except sqlite3.Error:
+            pass
+
+    def wipe_child_data(self) -> None:
+        """Xóa toàn bộ dữ liệu hoạt động/cache của trẻ nhưng GIỮ NGUYÊN ghép đôi thiết bị & DNS backup."""
+        placeholders = ",".join("?" for _ in ENROLLMENT_PRESERVED_KEYS)
+        with self._lock:
+            self._conn.execute(
+                f"DELETE FROM device_state WHERE key NOT IN ({placeholders})",
+                tuple(ENROLLMENT_PRESERVED_KEYS),
+            )
+            self._conn.execute("DELETE FROM policy_cache")
+            self._conn.execute("DELETE FROM event_queue")
+            self._conn.execute("DELETE FROM local_audit_logs")
+            self._conn.execute("DELETE FROM device_requests_cache")
+            self._conn.commit()
+            self._vacuum_unlocked()
+
+    def clear_for_reenroll(self) -> None:
+        """Xóa sạch cache chính sách, sự kiện & bộ đếm của trẻ cũ trước khi lưu thông tin ghép đôi mới."""
+        placeholders = ",".join("?" for _ in REENROLL_PRESERVED_KEYS)
+        with self._lock:
+            self._conn.execute(
+                f"DELETE FROM device_state WHERE key NOT IN ({placeholders})",
+                tuple(REENROLL_PRESERVED_KEYS),
+            )
+            self._conn.execute("DELETE FROM policy_cache")
+            self._conn.execute("DELETE FROM event_queue")
+            self._conn.execute("DELETE FROM local_audit_logs")
+            self._conn.execute("DELETE FROM device_requests_cache")
+            self._conn.commit()
 
     def wipe_all(self) -> None:
+        """Xóa trắng toàn bộ CSDL cục bộ (kể cả token ghép đôi — dùng khi gỡ hoàn toàn / reset lab)."""
         with self._lock:
             self._conn.execute("DELETE FROM device_state")
             self._conn.execute("DELETE FROM policy_cache")
@@ -450,6 +562,7 @@ class LocalStore:
             self._conn.execute("DELETE FROM local_audit_logs")
             self._conn.execute("DELETE FROM device_requests_cache")
             self._conn.commit()
+            self._vacuum_unlocked()
 
     def close(self) -> None:
         with self._lock:

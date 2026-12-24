@@ -39,7 +39,6 @@ FWPM_CONDITION_ALE_USER_ID = "af043a0a-b34d-4f86-979c-c90371af6e66"
 
 FWP_ACTION_BLOCK = 0x00001001
 FWP_ACTION_PERMIT = 0x00001002
-FWP_UINT8 = 1
 FWP_UINT16 = 2
 FWP_UINT64 = 4
 FWP_BYTE_BLOB_TYPE = 12
@@ -189,10 +188,14 @@ class AdapterDnsGuard:
         changed = False
         for iface in ifaces:
             if iface not in backup:
-                backup[iface] = {
-                    "v4": v4_map.get(iface, {"mode": "dhcp", "servers": []}),
-                    "v6": v6_map.get(iface, {"mode": "dhcp", "servers": []}),
-                }
+                v4_cfg = v4_map.get(iface, {"mode": "dhcp", "servers": []})
+                # Không bao giờ sao lưu chính loopback 127.0.0.1 làm DNS "gốc" (vd. sau lần crash trước)
+                if v4_cfg.get("mode") == "static" and v4_cfg.get("servers") == [self._dns_ip]:
+                    v4_cfg = {"mode": "dhcp", "servers": []}
+                v6_cfg = v6_map.get(iface, {"mode": "dhcp", "servers": []})
+                if v6_cfg.get("mode") == "static" and v6_cfg.get("servers") == ["::1"]:
+                    v6_cfg = {"mode": "dhcp", "servers": []}
+                backup[iface] = {"v4": v4_cfg, "v6": v6_cfg}
                 changed = True
         if changed:
             self._store.set_json_state(DNS_BACKUP_KEY, backup)
@@ -245,19 +248,22 @@ class AdapterDnsGuard:
                         self._on_tamper(iface, v6_servers)
         return tampers
 
-    def _restore_family(self, family: str, iface: str, cfg: dict[str, Any]) -> None:
+    def _restore_family(self, family: str, iface: str, cfg: dict[str, Any]) -> bool:
         mode = cfg.get("mode", "dhcp")
         servers = [s for s in cfg.get("servers", []) if s]
         if mode == "dhcp" or not servers:
-            self._run(["netsh", "interface", family, "set", "dnsservers", f"name={iface}", "dhcp"])
-            return
-        self._run(
+            rc, _, _ = self._run(["netsh", "interface", family, "set", "dnsservers", f"name={iface}", "dhcp"])
+            return rc == 0
+        rc, _, _ = self._run(
             ["netsh", "interface", family, "set", "dnsservers", f"name={iface}", "static", servers[0], "validate=no"]
         )
+        ok = rc == 0
         for idx, extra in enumerate(servers[1:], start=2):
-            self._run(
+            rc2, _, _ = self._run(
                 ["netsh", "interface", family, "add", "dnsservers", f"name={iface}", extra, f"index={idx}", "validate=no"]
             )
+            ok = ok and (rc2 == 0)
+        return ok
 
     def restore(self) -> bool:
         """Khôi phục lại cấu hình DNS ban đầu từ bản sao lưu khi dừng dịch vụ."""
@@ -265,18 +271,24 @@ class AdapterDnsGuard:
         if not isinstance(backup, dict) or not backup:
             self._active = False
             return False
+        all_ok = True
         for iface, families in backup.items():
             if not isinstance(families, dict):
                 continue
             if isinstance(families.get("v4"), dict):
-                self._restore_family("ipv4", iface, families["v4"])
-            if isinstance(families.get("v6"), dict) and _is_non_local_ipv6_dns(families["v6"].get("servers", [])):
-                self._restore_family("ipv6", iface, families["v6"])
-            elif isinstance(families.get("v6"), dict) and families["v6"].get("mode") == "dhcp":
-                self._run(["netsh", "interface", "ipv6", "set", "dnsservers", f"name={iface}", "dhcp"])
-        self._store.delete_state(DNS_BACKUP_KEY)
+                if not self._restore_family("ipv4", iface, families["v4"]):
+                    all_ok = False
+            v6 = families.get("v6")
+            if isinstance(v6, dict):
+                if v6.get("mode") == "static" and v6.get("servers"):
+                    if not self._restore_family("ipv6", iface, v6):
+                        all_ok = False
+                elif v6.get("mode") == "dhcp":
+                    self._run(["netsh", "interface", "ipv6", "set", "dnsservers", f"name={iface}", "dhcp"])
+        if all_ok:
+            self._store.delete_state(DNS_BACKUP_KEY)
         self._active = False
-        return True
+        return all_ok
 
 
 def _build_wfp_ctypes():
@@ -407,6 +419,20 @@ def _current_process_sid_string() -> str | None:
 
         advapi32 = ctypes.WinDLL("advapi32")
         kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = wt.HANDLE
+        kernel32.CloseHandle.argtypes = [wt.HANDLE]
+        kernel32.CloseHandle.restype = wt.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+        advapi32.OpenProcessToken.restype = wt.BOOL
+        advapi32.GetTokenInformation.argtypes = [
+            wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD)
+        ]
+        advapi32.GetTokenInformation.restype = wt.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wt.LPWSTR)]
+        advapi32.ConvertSidToStringSidW.restype = wt.BOOL
         TOKEN_QUERY = 0x0008
         TokenUser = 1
 
@@ -476,6 +502,12 @@ class WfpDnsPortGuard:
         fwpuclnt = ctypes.WinDLL("fwpuclnt")
         advapi32 = ctypes.WinDLL("advapi32")
         kernel32 = ctypes.WinDLL("kernel32")
+        advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+            wt.LPCWSTR, wt.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wt.ULONG)
+        ]
+        advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wt.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
 
         fwpuclnt.FwpmEngineOpen0.argtypes = [
             wt.LPCWSTR, ctypes.c_uint32, ctypes.c_void_p,

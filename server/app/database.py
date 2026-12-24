@@ -22,7 +22,6 @@ _SessionLocal: sessionmaker[Session] | None = None
 
 def _set_sqlite_pragmas(dbapi_conn, _record) -> None:  # pragma: no cover - gọi bởi SQLAlchemy
     cur = dbapi_conn.cursor()
-    cur.execute("PRAGMA journal_mode=WAL;")      # đọc/ghi đồng thời (Agent heartbeat + Dashboard)
     cur.execute("PRAGMA synchronous=NORMAL;")
     cur.execute("PRAGMA foreign_keys=ON;")       # bảo đảm xóa dây chuyền khi gỡ dữ liệu trẻ
     cur.execute("PRAGMA busy_timeout=5000;")
@@ -36,7 +35,7 @@ def configure_engine(database_url: str | None = None) -> Engine:
     connect_args: dict = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
-        path_part = url.split("sqlite:///", 1)[-1]
+        path_part = url.split("sqlite:///", 1)[-1].split("?", 1)[0]
         if path_part and path_part != ":memory:":
             Path(path_part).parent.mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +69,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
     additions = {
         "users": (
             ("totp_secret_enc", "TEXT"),
+            ("totp_pending_secret_enc", "TEXT"),
             ("totp_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
             ("totp_last_step", "INTEGER"),
         ),
@@ -79,6 +79,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         ),
     }
     with engine.begin() as conn:
+        if ":memory:" not in str(engine.url):
+            conn.exec_driver_sql("PRAGMA journal_mode=WAL;")
         for table, cols in additions.items():
             existing = {
                 row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()

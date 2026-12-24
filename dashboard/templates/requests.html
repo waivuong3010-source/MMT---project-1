@@ -12,6 +12,11 @@
     <span class="badge badge-pending">{{ pending_requests_count }} chờ duyệt</span>
   </div>
 
+  {% set req_status_labels = {
+    'pending': 'Chờ duyệt',
+    'approved': 'Đã đồng ý',
+    'denied': 'Đã từ chối'
+  } %}
   {% if requests_list %}
     {% for req in requests_list %}
     <div class="device-item">
@@ -23,7 +28,7 @@
             Báo chặn nhầm: <code>{{ req.subject }}</code>
           {% endif %}
         </strong>
-        <span class="badge badge-{{ req.status }}">{{ req.status }}</span>
+        <span class="badge badge-{{ req.status }}">{{ req_status_labels.get(req.status, req.status) }}</span>
       </div>
       <p style="margin:0.45rem 0;">Lời nhắn của em: <em>"{{ req.reason }}"</em></p>
       <div class="muted">Thời gian gửi: {{ req.ts }}</div>

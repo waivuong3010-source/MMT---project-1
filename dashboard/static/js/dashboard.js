@@ -72,6 +72,7 @@
     const todayDow = new Date().getDay();
     let selectedMobileDay = todayDow === 0 ? 6 : todayDow - 1; // 0=T2..6=CN
     let forceFullWeekOnMobile = false;
+    let mobileDragPaint = false;
 
     const childInput = document.querySelector('input[name="child_id"]');
     const notesStorageKey = `ogk_schedule_notes_${childInput ? childInput.value : "default"}`;
@@ -86,6 +87,36 @@
       if (window.localStorage) {
         localStorage.setItem(notesStorageKey, JSON.stringify(blockNotes));
       }
+    }
+
+    function resolveBlockNote(dayIdx, blk) {
+      const exactKey = `${dayIdx}_${blk.start}_${blk.end}`;
+      if (blockNotes[exactKey]) {
+        return blockNotes[exactKey];
+      }
+      // Bảo toàn ghi chú nếu người dùng vừa kéo mở rộng / thu gọn khối giờ cùng ngày
+      const prefix = `${dayIdx}_`;
+      let migratedKey = null;
+      for (const k of Object.keys(blockNotes)) {
+        if (!k.startsWith(prefix)) continue;
+        const parts = k.split("_");
+        if (parts.length !== 3) continue;
+        const oldStart = parseInt(parts[1], 10);
+        const oldEnd = parseInt(parts[2], 10);
+        if (Number.isNaN(oldStart) || Number.isNaN(oldEnd)) continue;
+        if (oldStart < blk.end && oldEnd > blk.start) {
+          migratedKey = k;
+          break;
+        }
+      }
+      if (migratedKey) {
+        const val = blockNotes[migratedKey];
+        blockNotes[exactKey] = val;
+        delete blockNotes[migratedKey];
+        saveNotes();
+        return val;
+      }
+      return "";
     }
 
     function pad2(n) {
@@ -283,6 +314,19 @@
           render();
         });
         navGroup.appendChild(viewBtn);
+
+        if (singleDayMode) {
+          const paintModeBtn = document.createElement("button");
+          paintModeBtn.type = "button";
+          paintModeBtn.className = "btn btn-sm " + (mobileDragPaint ? "btn-primary" : "btn-outline");
+          paintModeBtn.textContent = mobileDragPaint ? "Kéo vẽ: Bật" : "Cuộn / Chạm";
+          paintModeBtn.title = "Bật để kéo vẽ nhiều ô trên cảm ứng; tắt để cuộn dọc thoải mái và chạm từng ô";
+          paintModeBtn.addEventListener("click", () => {
+            mobileDragPaint = !mobileDragPaint;
+            render();
+          });
+          navGroup.appendChild(paintModeBtn);
+        }
       }
 
       toolbar.appendChild(dateInfo);
@@ -310,7 +354,10 @@
       const visibleDays = singleDayMode ? [selectedMobileDay] : [0, 1, 2, 3, 4, 5, 6];
 
       const grid = document.createElement("div");
-      grid.className = "gcal-grid" + (singleDayMode ? " single-day" : "");
+      grid.className =
+        "gcal-grid" +
+        (singleDayMode ? " single-day" : "") +
+        (singleDayMode && mobileDragPaint ? " drag-paint-mode" : "");
 
       const corner = document.createElement("div");
       corner.className = "gcal-head";
@@ -342,25 +389,52 @@
         col.className = "gcal-day-col" + (isToday ? " is-today" : "");
         col.dataset.day = String(d);
 
-        // 48 hit-targets (30 phút/ô)
+        // 48 hit-targets (30 phút/ô) — hỗ trợ chuột, cảm ứng (Pointer Events) và bàn phím
         for (let s = 0; s < 48; s++) {
           const hit = document.createElement("div");
+          const slotLabel = `${days[d]} (${formatDM(weekDates[d])}) ${slotToTime(s)} – ${slotToTime(s + 1)}`;
           hit.className = "gcal-slot-hit";
           hit.dataset.day = String(d);
           hit.dataset.slot = String(s);
-          hit.title = `${days[d]} (${formatDM(weekDates[d])}) ${slotToTime(s)} – ${slotToTime(s + 1)}`;
+          hit.tabIndex = 0;
+          hit.setAttribute("role", "switch");
+          hit.setAttribute("aria-checked", matrix[d][s] ? "true" : "false");
+          hit.setAttribute("aria-label", `${slotLabel}: ${matrix[d][s] ? "Cho phép" : "Khóa"}`);
+          hit.title = slotLabel;
 
-          hit.addEventListener("mousedown", (e) => {
+          let handledByPointer = false;
+          hit.addEventListener("pointerdown", (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            if (e.pointerType === "touch" && singleDayMode && !mobileDragPaint) {
+              // Cho phép cuộn dọc tự nhiên trên màn hình điện thoại; chạm nhanh sẽ đổi trạng thái ở sự kiện click
+              handledByPointer = false;
+              return;
+            }
+            handledByPointer = true;
             e.preventDefault();
             dragging = true;
             dragDay = d;
             paintValue = matrix[d][s] ? 0 : 1;
             matrix[d][s] = paintValue;
+            try {
+              container.setPointerCapture(e.pointerId);
+            } catch (_) {
+              /* ignore if synthetic event */
+            }
             render();
           });
-          hit.addEventListener("mouseenter", () => {
-            if (dragging && dragDay === d && matrix[d][s] !== paintValue) {
-              matrix[d][s] = paintValue;
+          hit.addEventListener("click", () => {
+            if (handledByPointer) {
+              handledByPointer = false;
+              return;
+            }
+            matrix[d][s] = matrix[d][s] ? 0 : 1;
+            render();
+          });
+          hit.addEventListener("keydown", (e) => {
+            if (e.key === " " || e.key === "Enter") {
+              e.preventDefault();
+              matrix[d][s] = matrix[d][s] ? 0 : 1;
               render();
             }
           });
@@ -380,7 +454,7 @@
           el.title = "Nhấn để thêm hoặc đổi ghi chú cho khung giờ này";
 
           const noteKey = `${d}_${blk.start}_${blk.end}`;
-          const customNote = blockNotes[noteKey] || "";
+          const customNote = resolveBlockNote(d, blk);
 
           el.addEventListener("click", (e) => {
             e.stopPropagation();
@@ -445,10 +519,31 @@
       syncInput();
     }
 
-    document.addEventListener("mouseup", () => {
+    container.addEventListener("pointermove", (e) => {
+      if (!dragging || dragDay < 0) return;
+      const dayCol = container.querySelector(`.gcal-day-col[data-day="${dragDay}"]`);
+      if (!dayCol) return;
+      const rect = dayCol.getBoundingClientRect();
+      const s = Math.min(47, Math.max(0, Math.floor((e.clientY - rect.top) / SLOT_PX)));
+      if (matrix[dragDay][s] !== paintValue) {
+        matrix[dragDay][s] = paintValue;
+        render();
+      }
+    });
+
+    const stopDrag = (e) => {
+      if (dragging && e && e.pointerId !== undefined) {
+        try {
+          container.releasePointerCapture(e.pointerId);
+        } catch (_) {
+          /* ignore */
+        }
+      }
       dragging = false;
       dragDay = -1;
-    });
+    };
+    document.addEventListener("pointerup", stopDrag);
+    document.addEventListener("pointercancel", stopDrag);
 
     let lastNarrow = window.innerWidth <= 720;
     window.addEventListener("resize", () => {
@@ -463,7 +558,7 @@
     if (presetStudyBtn) {
       presetStudyBtn.addEventListener("click", () => {
         matrix = Array.from({ length: 7 }, () =>
-          Array.from({ length: 48 }, (_, idx) => (idx >= 14 && idx <= 40 ? 1 : 0))
+          Array.from({ length: 48 }, (_, idx) => (idx >= 14 && idx <= 41 ? 1 : 0))
         );
         render();
       });
@@ -474,7 +569,7 @@
       presetWeekendBtn.addEventListener("click", () => {
         matrix = Array.from({ length: 7 }, (_, day) =>
           Array.from({ length: 48 }, (_, idx) => {
-            const endSlot = day >= 5 ? 42 : 40; // T7/CN tới 21:30
+            const endSlot = day >= 5 ? 43 : 41; // Ngày thường 07:00–21:00, T7/CN tới 22:00
             return idx >= 14 && idx <= endSlot ? 1 : 0;
           })
         );
@@ -516,23 +611,32 @@
     const codeBox = document.getElementById("enroll-code-value");
     if (copyBtn && codeBox && navigator.clipboard) {
       copyBtn.addEventListener("click", () => {
-        navigator.clipboard.writeText(codeBox.textContent.trim()).then(() => {
-          copyBtn.textContent = "Đã sao chép!";
-          setTimeout(() => { copyBtn.textContent = "Sao chép mã"; }, 1800);
-        });
+        navigator.clipboard
+          .writeText(codeBox.textContent.trim())
+          .then(() => {
+            copyBtn.textContent = "Đã sao chép!";
+            setTimeout(() => { copyBtn.textContent = "Sao chép mã"; }, 1800);
+          })
+          .catch(() => {
+            copyBtn.textContent = "Hãy bôi đen mã để chép";
+            setTimeout(() => { copyBtn.textContent = "Sao chép mã"; }, 2200);
+          });
       });
     }
   }
 
-  // 4. Xác nhận trước khi xóa toàn bộ dữ liệu của trẻ
-  function initWipeConfirm() {
-    const form = document.getElementById("wipe-data-form");
-    if (!form) return;
-    form.addEventListener("submit", (e) => {
-      const ok = window.confirm(
-        "Bạn chắc chắn muốn XÓA TOÀN BỘ dữ liệu của trẻ trên cả OGK-Server và bộ nhớ đệm OGK-Agent? Thao tác này không thể hoàn tác."
-      );
-      if (!ok) e.preventDefault();
+  // 4. Xác nhận trước các thao tác nhạy cảm (CSP-safe qua data-confirm, không dùng inline script)
+  function initConfirmForms() {
+    const forms = document.querySelectorAll("form[data-confirm], #wipe-data-form");
+    forms.forEach((form) => {
+      form.addEventListener("submit", (e) => {
+        const msg =
+          form.dataset.confirm ||
+          "Bạn chắc chắn muốn XÓA TOÀN BỘ dữ liệu hoạt động của trẻ trên cả OGK-Server và bộ nhớ đệm OGK-Agent? (Thiết bị vẫn giữ ghép đôi). Thao tác này không thể hoàn tác.";
+        if (!window.confirm(msg)) {
+          e.preventDefault();
+        }
+      });
     });
   }
 
@@ -541,6 +645,6 @@
     initSidebarDrawer();
     initScheduleMatrix();
     initEnrollCountdown();
-    initWipeConfirm();
+    initConfirmForms();
   });
 })();

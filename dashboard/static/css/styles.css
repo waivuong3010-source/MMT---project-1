@@ -706,6 +706,14 @@ code {
   width: 100%;
 }
 
+.gcal-grid.single-day .gcal-day-col {
+  touch-action: pan-y;
+}
+
+.gcal-grid.single-day.drag-paint-mode .gcal-day-col {
+  touch-action: none;
+}
+
 .gcal-head {
   position: sticky;
   top: 0;
@@ -757,12 +765,23 @@ code {
   position: relative;
   border-left: 1px solid var(--border);
   height: 1056px; /* 48 slots x 22px */
+  touch-action: none;
 }
 
 .gcal-slot-hit {
   height: 22px;
   border-bottom: 1px solid rgba(228, 228, 231, 0.45);
   cursor: crosshair;
+}
+
+[data-theme="dark"] .gcal-slot-hit {
+  border-bottom-color: rgba(63, 63, 70, 0.45);
+}
+
+.gcal-slot-hit:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  background: var(--primary-soft);
 }
 
 .gcal-slot-hit:nth-child(2n) {
@@ -848,14 +867,6 @@ code {
   background: linear-gradient(180deg, #0ea5e9, #0284c7);
 }
 
-.gcal-block-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
 .gcal-block-del {
   background: rgba(255, 255, 255, 0.22);
   border: none;
@@ -930,7 +941,7 @@ code {
   align-items: center;
   justify-content: center;
   padding: 1.25rem;
-  background: radial-gradient(circle at top right, #e0e7ff, var(--bg) 55%);
+  background: radial-gradient(circle at top right, var(--primary-soft), var(--bg) 55%);
 }
 
 .auth-card {

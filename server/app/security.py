@@ -20,7 +20,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -111,7 +111,11 @@ def decrypt_field(token: str | None, aad: str = "ogk") -> str | None:
         return None
     if not token.startswith(_AES_PREFIX):
         raise ValueError("Trường dữ liệu không ở định dạng AES-GCM hợp lệ.")
-    raw = base64.urlsafe_b64decode(token[len(_AES_PREFIX):])
+    b64 = token[len(_AES_PREFIX):].strip()
+    padded = b64 + "=" * (-len(b64) % 4)
+    raw = base64.b64decode(padded.replace("-", "+").replace("_", "/"), validate=True)
+    if len(raw) < 28:
+        raise ValueError("Dữ liệu AES-GCM quá ngắn.")
     nonce, ct = raw[:12], raw[12:]
     return AESGCM(get_settings().aes_key).decrypt(nonce, ct, aad.encode()).decode("utf-8")
 
@@ -127,29 +131,46 @@ def canonical_policy_bytes(policy: dict[str, Any]) -> bytes:
 
 
 def sign_policy(policy: dict[str, Any], secret: str | None = None) -> str:
-    key = (secret or get_settings().policy_hmac_secret).encode("utf-8")
+    raw_secret = get_settings().policy_hmac_secret if secret is None else secret
+    key = raw_secret.encode("utf-8")
     return hmac.new(key, canonical_policy_bytes(policy), hashlib.sha256).hexdigest()
 
 
 def verify_policy_signature(policy: dict[str, Any], secret: str | None = None) -> bool:
     sig = policy.get("signature_hmac")
-    if not isinstance(sig, str):
+    if not isinstance(sig, str) or not sig:
         return False
-    return hmac.compare_digest(sig.lower(), sign_policy(policy, secret))
+    return tokens_equal(sig.lower(), sign_policy(policy, secret))
 
 
 # ---------------------------------------------------------------------------
-# Giới hạn tần suất theo IP (cửa sổ trượt, trong bộ nhớ — đủ cho 1 tiến trình lab)
+# Giới hạn tần suất theo IP (cửa sổ trượt, trong bộ nhớ — tự dọn key hết hạn)
 # ---------------------------------------------------------------------------
 class RateLimiter:
-    def __init__(self) -> None:
+    def __init__(self, max_keys: int = 10_000) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+        self._max_keys = max_keys
+        self._ops = 0
+
+    def _prune_locked(self, now: float, window_sec: float) -> None:
+        stale = [k for k, q in self._hits.items() if not q or (now - q[-1]) > window_sec]
+        for k in stale:
+            self._hits.pop(k, None)
+        if len(self._hits) > self._max_keys:
+            # Cắt bớt các bucket cũ nhất nếu vượt ngưỡng bộ nhớ
+            ordered = sorted(self._hits.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)
+            for k, _ in ordered[: len(self._hits) - self._max_keys]:
+                self._hits.pop(k, None)
 
     def hit(self, key: str, limit: int, window_sec: float = 60.0) -> bool:
         """Ghi nhận 1 lượt; trả về False nếu vượt ``limit`` trong ``window_sec``."""
         now = time.monotonic()
         with self._lock:
+            self._ops += 1
+            if self._ops >= 256 or len(self._hits) > self._max_keys:
+                self._ops = 0
+                self._prune_locked(now, max(window_sec, 60.0))
             q = self._hits[key]
             while q and now - q[0] > window_sec:
                 q.popleft()
@@ -161,6 +182,7 @@ class RateLimiter:
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
+            self._ops = 0
 
 
 rate_limiter = RateLimiter()
@@ -357,7 +379,9 @@ def issue_device_tokens(db: Session, device: Device) -> dict[str, Any]:
     }
 
 
-def device_from_token(db: Session, raw_token: str | None, kind: str = "access") -> Device | None:
+def device_and_token_from_raw(
+    db: Session, raw_token: str | None, kind: str = "access"
+) -> tuple[Device, DeviceToken] | None:
     if not raw_token:
         return None
     tok = db.scalar(
@@ -370,7 +394,12 @@ def device_from_token(db: Session, raw_token: str | None, kind: str = "access") 
     device = db.get(Device, tok.device_id)
     if device is None or device.revoked_at is not None:
         return None
-    return device
+    return device, tok
+
+
+def device_from_token(db: Session, raw_token: str | None, kind: str = "access") -> Device | None:
+    pair = device_and_token_from_raw(db, raw_token, kind=kind)
+    return pair[0] if pair is not None else None
 
 
 def bearer_token(request_headers: Any) -> str | None:
@@ -439,19 +468,28 @@ def match_totp_step(
     for_time: float | None = None,
     step: int = 30,
 ) -> int | None:
-    """Trả về số chu kỳ (time step) mà mã TOTP khớp, hoặc None nếu sai.
-
-    Chấp nhận lệch ±window chu kỳ 30 giây; so sánh hằng thời gian.
-    """
+    """Trả về số chu kỳ (time step) mà mã TOTP khớp, hoặc None nếu sai (chấp nhận ±window chu kỳ 30s)."""
     cleaned = str(code or "").strip().replace(" ", "")
-    if not cleaned.isdigit() or len(cleaned) != 6:
+    if not cleaned.isascii() or not cleaned.isdigit() or len(cleaned) != 6:
         return None
     ts = time.time() if for_time is None else float(for_time)
+    base_step = int(ts // step)
     for delta in range(-window, window + 1):
-        t = ts + delta * step
-        if tokens_equal(cleaned, totp_code(secret_b32, for_time=t, step=step)):
-            return int(t // step)
+        expected = totp_code(secret_b32, for_time=ts + delta * step, step=step)
+        if tokens_equal(cleaned, expected):
+            return base_step + delta
     return None
+
+
+def verify_totp_code_step(
+    secret_b32: str,
+    code: str,
+    window: int = 1,
+    for_time: float | None = None,
+    step: int = 30,
+) -> int | None:
+    """Alias tương thích của match_totp_step."""
+    return match_totp_step(secret_b32, code, window=window, for_time=for_time, step=step)
 
 
 def verify_totp_code(
@@ -461,17 +499,12 @@ def verify_totp_code(
     for_time: float | None = None,
     step: int = 30,
 ) -> bool:
-    """Xác minh mã TOTP (KHÔNG chống dùng lại — khi đăng nhập hãy dùng consume_totp)."""
-    return match_totp_step(secret_b32, code, window, for_time, step) is not None
+    """Xác minh mã TOTP (KHÔNG chống dùng lại — khi đăng nhập/tắt 2FA hãy dùng consume_totp)."""
+    return match_totp_step(secret_b32, code, window=window, for_time=for_time, step=step) is not None
 
 
-def consume_totp(user, code: str) -> bool:
-    """Xác minh mã TOTP của ``user`` và đánh dấu đã dùng.
-
-    Mỗi mã chỉ dùng được MỘT lần: mã thuộc chu kỳ <= chu kỳ đã dùng gần nhất bị từ chối,
-    nên kẻ nhìn trộm/bắt được mã không thể dùng lại nó trong ~90 giây mã còn hợp lệ.
-    Người gọi phải commit phiên DB sau khi hàm trả về True.
-    """
+def consume_totp(user: User, code: str, *, db: Session | None = None) -> bool:
+    """Xác minh mã TOTP của ``user`` và đánh dấu đã dùng nguyên tử (mỗi chu kỳ 30s chỉ dùng được 1 lần)."""
     if not user.totp_secret_enc:
         return False
     try:
@@ -481,6 +514,20 @@ def consume_totp(user, code: str) -> bool:
     matched = match_totp_step(secret_b32, code) if secret_b32 else None
     if matched is None:
         return False
+    if db is not None:
+        # Chống TOCTOU race condition: cập nhật nguyên tử có điều kiện tại tầng CSDL
+        res = db.execute(
+            update(User)
+            .where(
+                User.id == user.id,
+                or_(User.totp_last_step.is_(None), User.totp_last_step < matched),
+            )
+            .values(totp_last_step=matched)
+        )
+        if (res.rowcount or 0) != 1:
+            return False
+        user.totp_last_step = matched
+        return True
     if user.totp_last_step is not None and matched <= user.totp_last_step:
         return False
     user.totp_last_step = matched

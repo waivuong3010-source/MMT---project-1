@@ -270,3 +270,160 @@ def test_e2e_8_app_group_budgets_and_lock_manual_dns_sync(tmp_path: Path) -> Non
     assert kid_report["app_group_usage"] == report["app_group_usage"]
     assert "Học tập" in env.server.get(f"/dashboard/policy?child_id={env.child_id}").text
     env.close()
+
+
+def test_e2e_9_wipe_preserves_enrollment_and_resyncs_cleanly(tmp_path: Path) -> None:
+    """User Bug #1: WIPE_LOCAL_DATA xóa sạch lịch sử/cache trẻ nhưng KHÔNG xóa trạng thái ghép đôi."""
+    from src.service import AgentCoordinator
+
+    env = _Env(tmp_path)
+    res = env.enroll()
+    env.agent.heartbeat(900, False)
+    assert env.store.get_policy_version() == 1
+
+    env.store.set_state("dns_backup_v1", '{"Wi-Fi":{"mode":"dhcp"}}')
+    env.store.set_state("used_seconds_today", "600")
+    env.store.enqueue_event({
+        "idempotency_key": "wipe-keep-enroll-1",
+        "device_id": res["device_id"],
+        "child_id": res["child_id"],
+        "type": "app_stop",
+        "subject": "scratch.exe",
+        "duration_sec": 300,
+        "policy_id": res["policy_id"],
+    })
+    env.store.add_audit_log("test_event", "before wipe")
+
+    # Phụ huynh bấm Xóa dữ liệu trẻ trên Server -> đẩy lệnh WIPE_LOCAL_DATA
+    r = env.server.post(f"/children/{env.child_id}/wipe", headers=csrf_headers(env.parent))
+    assert r.status_code == 200
+    hb = env.agent.heartbeat(0, False)
+    wipe_cmds = [c for c in hb["pending_commands"] if c["action"] == "WIPE_LOCAL_DATA"]
+    assert len(wipe_cmds) == 1
+
+    # Chạy đúng handler thật của AgentCoordinator
+    coord = AgentCoordinator(
+        store=env.store,
+        enforcer=env.enforcer,
+        sync_client=env.agent,
+        ipc_port=0,
+        enable_dns=False,
+        enable_ws=False,
+        enable_http_proxy=False,
+        enable_network_dns_guard=False,
+    )
+    coord.handle_remote_command(wipe_cmds[0])
+
+    # Dữ liệu hoạt động & cache policy đã bị xóa sạch
+    assert env.store.get_policy() is None
+    assert env.enforcer.current_policy is None
+    assert env.store.get_pending_events() == []
+    assert env.store.get_recent_audit_logs() == []
+    assert env.store.get_state("used_seconds_today") in (None, "0")
+
+    # NHƯNG ghép đôi, token, hmac_secret và bản sao lưu DNS vẫn nguyên vẹn!
+    assert env.store.get_state("device_id") == res["device_id"]
+    assert env.store.get_state("child_id") == res["child_id"]
+    assert env.store.get_state("access_token") == res["access_token"]
+    assert env.store.get_state("refresh_token") == res["refresh_token"]
+    assert env.store.get_state("hmac_secret") == TEST_HMAC_SECRET
+    assert env.store.get_state("dns_backup_v1") == '{"Wi-Fi":{"mode":"dhcp"}}'
+
+    # Nhịp đồng bộ tiếp theo hoạt động bình thường KHÔNG cần ghép đôi lại!
+    hb2 = env.agent.heartbeat(0, False)
+    assert hb2["latest_policy_version"] == 1
+    assert env.store.get_policy_version() == 1
+    assert env.enforcer.current_policy is not None
+    env.close()
+
+
+def test_e2e_10_reenroll_different_child_clears_old_policy_cache(tmp_path: Path) -> None:
+    """User Bug #2: Ghép đôi lại sang trẻ khác phải xóa sạch cache chính sách/sự kiện của trẻ cũ."""
+    env = _Env(tmp_path)
+    hdr = csrf_headers(env.parent)
+
+    # Tạo thêm Trẻ B (chính sách mới v1), nâng Trẻ A lên v3 với tên miền chặn riêng
+    child_b = env.server.post(
+        "/children",
+        json={"display_name": "Bé B", "age_group": "12-15"},
+        headers=hdr,
+    ).json()
+    child_b_id = child_b["child_id"]
+    env.server.put(
+        f"/policies/{env.child_id}",
+        json={"custom_blocked_domains": ["child-a-only.test"]},
+        headers=hdr,
+    )
+    env.server.put(
+        f"/policies/{env.child_id}",
+        json={"daily_quota_weekday_min": 45, "custom_blocked_domains": ["child-a-only.test"]},
+        headers=hdr,
+    )
+    env.server.put(
+        f"/policies/{child_b_id}",
+        json={"daily_quota_weekday_min": 150, "custom_blocked_domains": ["child-b-only.test"]},
+        headers=hdr,
+    )
+    # Bảo đảm version của Trẻ A (v3) cao hơn Trẻ B (v2) để kiểm tra không bị kẹt anti-rollback/cache cũ!
+    assert env.server.get(f"/policies/{env.child_id}").json()["policy_version"] == 3
+    assert env.server.get(f"/policies/{child_b_id}").json()["policy_version"] == 2
+
+    # 1. Ghép đôi Agent với Trẻ A và đồng bộ policy v3 + ghi sự kiện/thời gian dùng của Trẻ A
+    res_a = env.enroll()
+    env.agent.heartbeat(600, False)
+    assert env.store.get_policy_version() == 3
+    assert env.enforcer.is_domain_blocked("child-a-only.test") is True
+    assert env.enforcer.is_domain_blocked("child-b-only.test") is False
+    env.store.set_state("used_seconds_today", "600")
+    env.store.enqueue_event({
+        "idempotency_key": "child-a-stale-ev",
+        "device_id": res_a["device_id"],
+        "child_id": env.child_id,
+        "type": "blocked_domain",
+        "subject": "child-a-only.test",
+        "duration_sec": 0,
+        "policy_id": res_a["policy_id"],
+    })
+
+    # 2. Ghép đôi lại chính Agent đó sang Trẻ B
+    code_b = create_enroll_code(env.server, env.parent, child_b_id)
+    res_b = env.agent.enroll(code_b, "fp-win11-lab-vm-01")
+    assert res_b["child_id"] == child_b_id
+    assert env.store.get_state("child_id") == child_b_id
+    assert env.store.get_state("child_name") == "Bé B"
+    assert env.store.get_pending_events() == []
+    assert env.store.get_state("used_seconds_today") in (None, "0")
+
+    # Policy của Trẻ B (v2 < v3 của Trẻ A) được nạp ngay lập tức, không còn dính cache Trẻ A!
+    assert env.enforcer.current_policy is not None
+    assert env.enforcer.current_policy["child_id"] == child_b_id
+    assert env.store.get_policy_version() == 2
+    assert env.enforcer.current_policy["daily_quota_weekday_min"] == 150
+    assert env.enforcer.is_domain_blocked("child-b-only.test") is True
+    assert env.enforcer.is_domain_blocked("child-a-only.test") is False
+    env.close()
+
+
+def test_e2e_11_enroll_provisions_hmac_secret_without_env_var(tmp_path: Path) -> None:
+    """User Bug #3: Agent không cần cấu hình tay OGK_HMAC_SECRET — nhận trực tiếp khi ghép đôi qua TLS."""
+    server = make_server(tmp_path)
+    parent = login(server, *PARENT)
+    cid = first_child_id(server)
+    agent_http = TestClient(server.app, base_url="https://testserver")
+    store = LocalStore(tmp_path / "no_env_agent.db")
+    # Khởi tạo PolicyEnforcer với khóa rỗng (quên đặt OGK_HMAC_SECRET trên máy Agent)
+    enforcer = PolicyEnforcer(store, "")
+    agent = SyncClient("https://testserver", store, enforcer, http_client=agent_http)
+
+    code = create_enroll_code(server, parent, cid)
+    res = agent.enroll(code, "fp-zero-config-hmac")
+    assert res.get("hmac_secret") == TEST_HMAC_SECRET
+    assert store.get_state("hmac_secret") == TEST_HMAC_SECRET
+
+    # Chính sách ký HMAC từ Server được xác minh & áp dụng thành công ngay lập tức!
+    assert enforcer.current_policy is not None
+    assert enforcer.current_policy["child_id"] == cid
+    assert store.get_policy_version() == 1
+    hb = agent.heartbeat(30, False)
+    assert hb["latest_policy_version"] == 1
+    store.close()

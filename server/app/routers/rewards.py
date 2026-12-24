@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -250,10 +250,14 @@ def delete_reward(
     if task is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy nhiệm vụ.")
     get_owned_child(db, ctx.user, task.child_id)
-    if task.status == "approved":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Không thể xóa nhiệm vụ đã duyệt thưởng giờ.")
     child_id = task.child_id
-    db.delete(task)
+    # Xóa nguyên tử chỉ khi chưa ở trạng thái approved (chống race với lệnh duyệt song song)
+    deleted = db.execute(
+        delete(RewardTask).where(RewardTask.id == task_id, RewardTask.status != "approved")
+    )
+    if (deleted.rowcount or 0) != 1:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Không thể xóa nhiệm vụ đã duyệt thưởng giờ.")
     audit(
         db,
         request=request,

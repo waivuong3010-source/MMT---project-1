@@ -1,4 +1,4 @@
-"""Adapter tích hợp Dashboard Phụ huynh & Màn hình Trẻ (Jinja2 + HTMX).
+"""Adapter tích hợp Dashboard Phụ huynh & Màn hình Trẻ (Jinja2 + Vanilla JS).
 
 Thành viên 3 phụ trách:
 - Render toàn bộ template responsive tại dashboard/templates/.
@@ -14,9 +14,11 @@ import csv
 import hmac
 import io
 import json
+import posixpath
 import secrets
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import unquote, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -27,13 +29,59 @@ STATIC_DIR = DASHBOARD_DIR / "static"
 PERMANENT_NT6_WHITELIST: Tuple[str, ...] = (
     "111.gov.vn",
     "tongdai111.vn",
+    "chinhphu.vn",
     "moet.gov.vn",
+    "vnedu.vn",
+    "hcm.edu.vn",
+    "hanoi.edu.vn",
+    "csdl.moet.gov.vn",
+    "bocongan.gov.vn",
+    "moh.gov.vn",
 )
 
 
+def _normalize_domain(raw: str) -> str:
+    """Rút gọn hostname từ chuỗi bất kỳ (kể cả URL đầy đủ), đồng bộ với server/app/services.py."""
+    text = str(raw or "").strip().lower()
+    if "://" in text:
+        text = urlsplit(text).hostname or ""
+    text = text.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    text = text.split("@")[-1].split(":", 1)[0]
+    return text.strip(".")
+
+
+def _domain_overlaps(a: str, b: str) -> bool:
+    a = _normalize_domain(a)
+    b = _normalize_domain(b)
+    if not a or not b:
+        return False
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def _domain_covered_by(domain: str, allow_set: Iterable[str]) -> bool:
+    d = _normalize_domain(domain)
+    if not d:
+        return False
+    for allowed in allow_set:
+        a = _normalize_domain(allowed)
+        if a and (d == a or d.endswith("." + a)):
+            return True
+    return False
+
+
+def _canonicalize_url_path(raw_path: str) -> str:
+    decoded = unquote((raw_path or "").strip())
+    if not decoded.startswith("/"):
+        decoded = "/" + decoded
+    norm = posixpath.normpath(decoded)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    return norm.rstrip("/").lower() if norm != "/" else "/"
+
+
 def default_schedule_matrix_7x48() -> List[List[int]]:
-    """Lịch tuần 7x48 mặc định cho trẻ 6-11 tuổi: cho phép 07:00-20:30 (ô 14..40)."""
-    return [[1 if 14 <= slot <= 40 else 0 for slot in range(48)] for _ in range(7)]
+    """Lịch tuần 7x48 mặc định cho trẻ 6-11 tuổi: cho phép 07:00-21:00 (ô 14..41)."""
+    return [[1 if 14 <= slot <= 41 else 0 for slot in range(48)] for _ in range(7)]
 
 
 class CSRFManager:
@@ -118,8 +166,8 @@ def parse_allowed_apps_text(raw_text: str) -> List[Dict[str, str]]:
 
 
 def _parse_group_limit(raw_val: Any) -> Optional[int]:
-    text = str(raw_val or "").strip()
-    if not text or text == "0":
+    text = str(raw_val if raw_val is not None else "").strip()
+    if not text:
         return None
     val = int(text)
     if val < 1 or val > 1440:
@@ -133,26 +181,46 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
     matrix = json.loads(raw_matrix) if isinstance(raw_matrix, str) else raw_matrix
     validated_matrix = validate_schedule_matrix_7x48(matrix)
 
+    age_group = str(form_data.get("age_group", current_policy.get("age_group", "6-11"))).strip()
+    if age_group not in ("6-11", "12-15"):
+        raise ValueError("Nhóm tuổi phải là '6-11' hoặc '12-15'.")
+
     weekday_min = int(form_data.get("daily_quota_weekday_min", 90))
     weekend_min = int(form_data.get("daily_quota_weekend_min", 120))
     if not (0 <= weekday_min <= 1440) or not (0 <= weekend_min <= 1440):
         raise ValueError("Hạn mức ngày phải trong khoảng 0–1440 phút.")
-    offline_days = max(1, min(30, int(form_data.get("offline_grace_days", 3))))
-    offline_fallback = str(form_data.get("offline_fallback", "fail-open"))
-    if offline_fallback not in ("fail-open", "fail-closed"):
-        offline_fallback = "fail-open"
 
-    raw_custom = str(form_data.get("custom_blocked_domains", ""))
-    custom_domains = [d.strip().lower() for d in raw_custom.splitlines() if d.strip()]
-    # Bảo vệ NT6: tuyệt đối không cho phép đưa domain miễn chặn vĩnh viễn vào danh sách chặn
-    nt6_set = set(PERMANENT_NT6_WHITELIST) | set(current_policy.get("permanent_whitelist_domains", []))
-    custom_domains = [d for d in custom_domains if d not in nt6_set]
+    offline_days = int(form_data.get("offline_grace_days", 3))
+    if not (1 <= offline_days <= 30):
+        raise ValueError("Số ngày áp cache ngoại tuyến phải trong khoảng 1–30 ngày.")
+
+    offline_fallback = str(form_data.get("offline_fallback", "fail-open")).strip()
+    if offline_fallback not in ("fail-open", "fail-closed"):
+        raise ValueError("Hành vi ngoại tuyến phải là 'fail-open' hoặc 'fail-closed'.")
 
     if "allowed_domains" in form_data:
         raw_allowed = str(form_data.get("allowed_domains", ""))
-        allowed_domains = sorted({d.strip().lower().rstrip(".") for d in raw_allowed.splitlines() if d.strip()})
+        allowed_domains = sorted({_normalize_domain(d) for d in raw_allowed.splitlines() if _normalize_domain(d)})
     else:
         allowed_domains = list(current_policy.get("allowed_domains", []))
+
+    raw_custom = str(form_data.get("custom_blocked_domains", ""))
+    # Bảo vệ NT6: tuyệt đối không cho phép đưa domain miễn chặn vĩnh viễn (hoặc subdomain/superdomain) vào danh sách chặn
+    nt6_set = {_normalize_domain(d) for d in PERMANENT_NT6_WHITELIST} | {
+        _normalize_domain(str(d)) for d in current_policy.get("permanent_whitelist_domains", []) if _normalize_domain(str(d))
+    }
+    seen_custom: set[str] = set()
+    custom_domains: List[str] = []
+    for raw_line in raw_custom.splitlines():
+        d = _normalize_domain(raw_line)
+        if not d or d in seen_custom:
+            continue
+        if any(_domain_overlaps(d, protected) for protected in nt6_set):
+            continue
+        if _domain_covered_by(d, allowed_domains):
+            continue
+        seen_custom.add(d)
+        custom_domains.append(d)
 
     if "blocked_url_paths" in form_data:
         raw_paths = str(form_data.get("blocked_url_paths", ""))
@@ -162,20 +230,19 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
             if not text:
                 continue
             if "://" in text:
-                from urllib.parse import urlsplit
                 sp = urlsplit(text)
                 host = (sp.hostname or "").strip().lower().rstrip(".")
-                path = "/" + (sp.path or "").strip().strip("/")
+                path = _canonicalize_url_path(sp.path or "")
             else:
                 if "/" not in text:
                     raise ValueError(f"Quy tắc đường dẫn phải có dạng tenmien.com/duong-dan: {text}")
                 h_part, p_part = text.split("/", 1)
                 host = h_part.strip().lower().rstrip(".")
-                path = "/" + p_part.split("?", 1)[0].split("#", 1)[0].strip().strip("/")
+                path = _canonicalize_url_path("/" + p_part.split("?", 1)[0].split("#", 1)[0])
             if not host or path == "/":
                 raise ValueError(f"Quy tắc đường dẫn không hợp lệ: {text}")
-            if host not in nt6_set:
-                cleaned_paths.append(f"{host}{path.lower()}")
+            if not any(_domain_overlaps(host, protected) for protected in nt6_set):
+                cleaned_paths.append(f"{host}{path}")
         blocked_url_paths = sorted(set(cleaned_paths))
     else:
         blocked_url_paths = list(current_policy.get("blocked_url_paths", []))
@@ -198,6 +265,11 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
     if "app_group_budgets_submitted" in form_data:
         study_limit = _parse_group_limit(form_data.get("study_limit_min", ""))
         games_limit = _parse_group_limit(form_data.get("games_limit_min", "45"))
+        extra_groups = [
+            dict(g)
+            for g in current_policy.get("app_group_budgets", [])
+            if isinstance(g, dict) and g.get("group_id") not in ("study", "games")
+        ]
         app_group_budgets = [
             {
                 "group_id": "study",
@@ -213,6 +285,7 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
                 "exempt_from_daily_quota": bool(form_data.get("games_exempt")),
                 "apps": parse_app_group_apps_text(str(form_data.get("games_apps_text", ""))),
             },
+            *extra_groups,
         ]
         lock_manual_dns = bool(form_data.get("lock_manual_dns"))
     else:
@@ -227,7 +300,7 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
     updated.update(
         {
             "policy_version": int(current_policy.get("policy_version", 1)) + 1,
-            "age_group": str(form_data.get("age_group", current_policy.get("age_group", "6-11"))),
+            "age_group": age_group,
             "daily_quota_weekday_min": weekday_min,
             "daily_quota_weekend_min": weekend_min,
             "schedule_matrix_7x48": validated_matrix,
@@ -249,19 +322,32 @@ def parse_policy_form(form_data: Dict[str, Any], current_policy: Dict[str, Any])
     return updated
 
 
+def _csv_safe(value: Any) -> Any:
+    """Chống CSV/Formula Injection (CWE-1236) khi mở bằng Excel/LibreOffice."""
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip(" \t\r\n")
+    if value and (
+        value[0] in ("=", "+", "-", "@", "\t", "\r", "\n")
+        or (stripped and stripped[0] in ("=", "+", "-", "@"))
+    ):
+        return "'" + value
+    return value
+
+
 def export_weekly_report_csv(child_name: str, report: Dict[str, Any]) -> str:
     """Xuất báo cáo sử dụng tuần ra chuỗi CSV (NÊN CÓ trong TODO.md)."""
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["OGK Weekly Report", child_name])
+    writer.writerow(["OGK Weekly Report", _csv_safe(child_name)])
     writer.writerow([])
     writer.writerow(["Section", "Item", "Value", "Unit"])
     for day in report.get("daily_usage", []):
-        writer.writerow(["DailyUsage", day["label"], day["minutes"], "minutes"])
+        writer.writerow(["DailyUsage", _csv_safe(day["label"]), day["minutes"], "minutes"])
     for app in report.get("top_apps", []):
-        writer.writerow(["TopApp", app["subject"], app["minutes"], "minutes"])
+        writer.writerow(["TopApp", _csv_safe(app["subject"]), app["minutes"], "minutes"])
     for dom in report.get("top_domains", []):
-        writer.writerow(["TopDomain", dom["subject"], dom["count"], "queries"])
+        writer.writerow(["TopDomain", _csv_safe(dom["subject"]), dom["count"], "queries"])
     writer.writerow(["Summary", "BlockedCount", report.get("blocked_count", 0), "events"])
     return buf.getvalue()
 
@@ -456,6 +542,8 @@ def build_demo_context() -> Dict[str, Any]:
             }
         ],
         "totp_enabled": False,
+        "totp_setup_secret": None,
+        "totp_setup_uri": None,
     }
 
 

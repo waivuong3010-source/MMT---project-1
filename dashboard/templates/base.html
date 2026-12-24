@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="{{ csrf_token | default('') }}" />
   <title>{% block title %}OGK — Đồng hành cùng trẻ dùng máy tính an toàn{% endblock %}</title>
+  <script src="/static/js/theme-init.js"></script>
   <link rel="stylesheet" href="/static/css/styles.css" />
   <script src="/static/js/dashboard.js" defer></script>
 </head>
@@ -21,7 +22,7 @@
         </span>
         <div>
           <div>OGK Portal</div>
-          <div style="font-size:0.72rem; font-weight:500; color:#94a3b8;">Đồng hành minh bạch</div>
+          <div style="font-size:0.72rem; font-weight:500; color:var(--muted);">Đồng hành minh bạch</div>
         </div>
       </a>
 
@@ -48,13 +49,13 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
             <span>Báo cáo &amp; Nhật ký</span>
           </a>
-          <a href="/dashboard/security" class="nav-item {{ 'active' if active_tab == 'security' else '' }}">
+          <a href="/dashboard/security?child_id={{ selected_child_id | default('') }}" class="nav-item {{ 'active' if active_tab == 'security' else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>Bảo mật tài khoản</span>
           </a>
 
           <div class="sidebar-section-label">Minh bạch với con</div>
-          <a href="/child-view" class="nav-item">
+          <a href="/child-view?child_id={{ selected_child_id | default('') }}" class="nav-item">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/></svg>
             <span>Xem góc nhìn của con</span>
           </a>
@@ -70,7 +71,13 @@
       <div class="sidebar-footer">
         <div class="sidebar-footer-user">{{ user }}</div>
         <div class="sidebar-footer-role">
-          {{ 'Phụ huynh (Parent)' if role in ['parent', 'admin'] else 'Trẻ em (Child-view)' }}
+          {% if role == 'admin' %}
+            Quản trị viên (Admin)
+          {% elif role == 'parent' %}
+            Phụ huynh (Parent)
+          {% else %}
+            Trẻ em (Child-view)
+          {% endif %}
         </div>
         <form method="post" action="/auth/logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
@@ -95,7 +102,9 @@
           <button id="ogk-theme-toggle" class="theme-toggle-btn" type="button" aria-label="Chuyển giao diện sáng/tối">
             ☾ Tối
           </button>
-          {% if role in ['parent', 'admin'] %}
+          {% if role == 'admin' %}
+            <span class="badge badge-parent"><span class="dot"></span>Quản trị viên</span>
+          {% elif role == 'parent' %}
             <span class="badge badge-parent"><span class="dot"></span>Phụ huynh</span>
           {% elif role == 'child-view' %}
             <span class="badge badge-child"><span class="dot"></span>Góc nhìn của em</span>

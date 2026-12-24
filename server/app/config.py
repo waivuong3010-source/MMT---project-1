@@ -91,7 +91,7 @@ class Settings:
 # server và các lần khởi động sau dùng chung khóa — nếu không, dữ liệu mã hóa AES-GCM, chữ ký
 # chính sách và token thiết bị sẽ vô hiệu sau mỗi lần chạy.
 DEV_SECRETS_FILE = SERVER_DIR / "data" / "dev_secrets.env"
-_MIN_SECRET_LEN = 16
+_MIN_SECRET_LEN = 32
 
 
 def _require_secret(name: str, env: str, generator) -> str:
@@ -111,8 +111,14 @@ def _require_secret(name: str, env: str, generator) -> str:
     value = generator()
     try:
         DEV_SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        needs_nl = False
+        if DEV_SECRETS_FILE.exists():
+            existing = DEV_SECRETS_FILE.read_bytes()
+            needs_nl = bool(existing) and not existing.endswith(b"\n")
         with DEV_SECRETS_FILE.open("a", encoding="utf-8") as fh:
-            fh.write(f"{name}={value}" + chr(10))
+            if needs_nl:
+                fh.write("\n")
+            fh.write(f"{name}={value}\n")
         where = str(DEV_SECRETS_FILE)
     except OSError:  # pragma: no cover - thư mục chỉ đọc
         where = "bộ nhớ (KHÔNG lưu được, khóa sẽ đổi sau khi khởi động lại)"
@@ -123,10 +129,12 @@ def _require_secret(name: str, env: str, generator) -> str:
 
 
 def _decode_aes_key(raw: str) -> bytes:
+    cleaned = raw.strip()
     try:
-        key = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        padded = cleaned + "=" * (-len(cleaned) % 4)
+        key = base64.b64decode(padded.replace("-", "+").replace("_", "/"), validate=True)
     except Exception as exc:  # pragma: no cover - lỗi cấu hình
-        raise RuntimeError("OGK_AES_KEY phải là base64 của 32 byte.") from exc
+        raise RuntimeError("OGK_AES_KEY phải là base64 hợp lệ của 32 byte.") from exc
     if len(key) != 32:
         raise RuntimeError("OGK_AES_KEY phải giải mã ra đúng 32 byte (AES-256-GCM).")
     return key

@@ -76,9 +76,9 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM (F5 2FA)
-    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Chu kỳ 30 giây của mã TOTP được dùng gần nhất: chống dùng lại cùng một mã (RFC 6238 §5.2)
-    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_pending_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # Bí mật TOTP chờ xác minh
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Chống replay mã TOTP
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     children: Mapped[list["Child"]] = relationship(
@@ -219,7 +219,7 @@ class DailyAppGroupUsage(Base):
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
     day: Mapped[str] = mapped_column(String(10))
     group_id: Mapped[str] = mapped_column(String(32))
-    used_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    used_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class ChildRequest(Base):
@@ -256,8 +256,8 @@ class RewardTask(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: new_id("task"))
     child_id: Mapped[str] = mapped_column(ForeignKey("children.id", ondelete="CASCADE"), index=True)
     title_enc: Mapped[str] = mapped_column(Text)  # AES-GCM
-    reward_minutes: Mapped[int] = mapped_column(Integer, default=15)
-    status: Mapped[str] = mapped_column(String(16), default="assigned")
+    reward_minutes: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
+    status: Mapped[str] = mapped_column(String(16), default="assigned", server_default="assigned")
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     child_note_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM
     parent_note_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # AES-GCM
@@ -326,3 +326,13 @@ class DomainCategory(Base):
     category: Mapped[str] = mapped_column(String(24), index=True)
     tag: Mapped[str] = mapped_column(String(24), default="")
     default_action_6_11: Mapped[str] = mapped_column(String(24))
+
+
+class SystemMeta(Base):
+    """Lưu trữ metadata nội bộ (vd. điểm neo audit hash chain sau khi dọn quá hạn)."""
+
+    __tablename__ = "system_meta"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

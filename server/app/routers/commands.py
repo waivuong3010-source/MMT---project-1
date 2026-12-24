@@ -16,17 +16,18 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import SessionLocal, get_db
-from app.models import Device, utcnow
+from app.models import Device, DeviceToken, utcnow
 from app.security import (
     AuthContext,
     bearer_token,
-    device_from_token,
+    device_and_token_from_raw,
     get_owned_device,
     iso,
+    rate_limiter,
     require_csrf,
     require_roles,
 )
-from app.services import audit, command_hub, dispatch_command, take_pending_commands
+from app.services import audit, command_hub, dispatch_command, release_command, take_pending_commands
 
 router = APIRouter(tags=["commands"])
 
@@ -71,20 +72,36 @@ async def commands_ws(ws: WebSocket) -> None:
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    ws_ip = ws.client.host if ws.client else "unknown"
+    if not rate_limiter.hit(f"ws:{ws_ip}", 60):
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     db = SessionLocal()
     device_id: str | None = None
+    token_id: int | None = None
     try:
-        device = device_from_token(db, bearer_token(ws.headers))
-        if device is None:
-            await ws.close(code=4401)
+        pair = device_and_token_from_raw(db, bearer_token(ws.headers))
+        if pair is None:
+            # Accept rồi mới close(4401) để client nhận đúng mã đóng 4401 và tự refresh_tokens()
+            await ws.accept()
+            await ws.close(code=4401, reason="unauthorized")
             return
+        device, tok = pair
         device_id = device.id
+        token_id = tok.id
         await ws.accept()
         await command_hub.register(device_id, ws)
 
-        # Giao các lệnh còn tồn (phát sinh khi thiết bị ngoại tuyến)
-        for msg in take_pending_commands(db, device):
-            await ws.send_json(msg)
+        # Giao các lệnh còn tồn (phát sinh khi thiết bị ngoại tuyến); nếu lỗi gửi, trả lại hàng đợi
+        pending_msgs = take_pending_commands(db, device)
+        for idx, msg in enumerate(pending_msgs):
+            try:
+                await ws.send_json(msg)
+            except Exception:
+                for unsent in pending_msgs[idx:]:
+                    release_command(db, unsent["command_id"])
+                raise
         device.last_heartbeat_at = utcnow()
         db.commit()
 
@@ -92,11 +109,19 @@ async def commands_ws(ws: WebSocket) -> None:
             try:
                 await asyncio.wait_for(ws.receive_text(), timeout=REVALIDATE_SEC)
             except asyncio.TimeoutError:
-                # Kiểm tra lại: thiết bị bị thu hồi → đóng kết nối
+                # Kiểm tra lại định kỳ: thiết bị bị thu hồi HOẶC access token hết hạn/xoay vòng -> đóng 4401
                 db.expire_all()
                 dev = db.get(Device, device_id)
-                if dev is None or dev.revoked_at is not None:
-                    await ws.close(code=4401)
+                cur_tok = db.get(DeviceToken, token_id) if token_id is not None else None
+                now = utcnow()
+                if (
+                    dev is None
+                    or dev.revoked_at is not None
+                    or cur_tok is None
+                    or cur_tok.revoked_at is not None
+                    or cur_tok.expires_at <= now
+                ):
+                    await ws.close(code=4401, reason="token_expired_or_revoked")
                     break
     except WebSocketDisconnect:
         pass

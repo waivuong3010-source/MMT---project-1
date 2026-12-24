@@ -165,11 +165,20 @@ def main() -> None:
     save_key(server_key, out_dir / "server.key")
     save_cert(server_cert, out_dir / "server.crt")
 
+    server_fp = server_cert.fingerprint(hashes.SHA256()).hex()
     print(f"Đã tạo chứng chỉ tại: {out_dir}")
     print(f"SAN DNS                   : {', '.join(dns_names)}")
     print(f"SAN IP                    : {', '.join(str(a) for a in ip_addrs)}")
     print(f"CA SHA-256 Fingerprint    : {ca_cert.fingerprint(hashes.SHA256()).hex()}")
-    print(f"Server SHA-256 Fingerprint: {server_cert.fingerprint(hashes.SHA256()).hex()}")
+    print(f"Server SHA-256 Fingerprint: {server_fp}")
+    print(
+        "LƯU Ý BẢO MẬT: Chỉ triển khai ca.crt (và server.crt nếu cần pin) sang máy trẻ — "
+        "KHÔNG sao chép ca.key và server.key sang máy trẻ!"
+    )
+    print(
+        "LƯU Ý ĐỒNG BỘ: Nếu Agent đã ghép đôi trước đó, hãy cập nhật OGK_SERVER_SHA256 hoặc chạy lại --enroll "
+        "để đồng bộ pin SHA-256 mới."
+    )
 
 
 if __name__ == "__main__":

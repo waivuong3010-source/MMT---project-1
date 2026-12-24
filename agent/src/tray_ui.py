@@ -20,7 +20,9 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -257,8 +259,10 @@ class BaseIPCClient(abc.ABC):
         """Lấy dữ liệu 'Hôm nay em đã dùng gì?' và nhật ký thay đổi luật (NT5)."""
 
     @abc.abstractmethod
-    def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> Dict[str, Any]:
-        """Gửi yêu cầu gỡ cài đặt hợp pháp có xác thực mật khẩu phụ huynh."""
+    def request_lawful_uninstall(
+        self, parent_password: str, reason: str = "", totp_code: str = ""
+    ) -> Dict[str, Any]:
+        """Gửi yêu cầu gỡ cài đặt hợp pháp có xác thực mật khẩu phụ huynh (và mã TOTP nếu có)."""
 
     def get_rewards(self) -> Dict[str, Any]:
         """Lấy danh sách nhiệm vụ thưởng giờ của trẻ (F1 CÓ THÌ TỐT)."""
@@ -268,7 +272,13 @@ class BaseIPCClient(abc.ABC):
         """Báo hoàn thành nhiệm vụ thưởng giờ (F1 CÓ THÌ TỐT)."""
         return {"ok": False, "error": "Chưa hỗ trợ trên kênh IPC này."}
 
-    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
+    def enroll_device(
+        self,
+        code: str,
+        server_url: str = "",
+        parent_password: str = "",
+        totp_code: str = "",
+    ) -> Dict[str, Any]:
         """Ghép đôi thiết bị trực tiếp từ UI bằng mã 8 ký tự (không cần terminal)."""
         return {"ok": False, "error": "Chưa hỗ trợ trên kênh IPC này."}
 
@@ -285,6 +295,8 @@ class LocalHttpIPCClient(BaseIPCClient):
         self.base_url = base_url.rstrip("/")
         self.local_token = local_token
         self.timeout_sec = timeout_sec
+        # Bỏ qua system HTTP proxy (vd. 127.0.0.1:8888) khi giao tiếp IPC loopback
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _request(
         self, method: str, path: str, payload: Optional[Dict[str, Any]] = None
@@ -301,7 +313,7 @@ class LocalHttpIPCClient(BaseIPCClient):
 
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+            with self._opener.open(req, timeout=self.timeout_sec) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else {"ok": True}
         except urllib.error.HTTPError as exc:
@@ -316,12 +328,16 @@ class LocalHttpIPCClient(BaseIPCClient):
                 pass
             logger.warning("IPC request %s %s failed with HTTP %s", method, path, exc.code)
             return {"ok": False, "error": str(exc)}
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
             logger.warning("IPC request %s %s failed: %s", method, path, exc)
             return {"ok": False, "error": str(exc)}
 
     def send_tray_heartbeat(
-        self, icon_visible: bool, idle_seconds: Optional[float] = None
+        self,
+        icon_visible: bool,
+        idle_seconds: Optional[float] = None,
+        foreground_app: Optional[str] = None,
+        foreground_exe: Optional[str] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "icon_visible": bool(icon_visible),
@@ -329,12 +345,17 @@ class LocalHttpIPCClient(BaseIPCClient):
         }
         if idle_seconds is not None:
             payload["idle_seconds"] = max(0.0, float(idle_seconds))
+        if foreground_app:
+            payload["foreground_app"] = foreground_app
+        if foreground_exe:
+            payload["foreground_exe"] = foreground_exe
         return self._request("POST", "/ipc/tray-heartbeat", payload)
 
-    def get_status(self) -> AgentStatus:
-        res = self._request("GET", "/ipc/status")
+    def get_status(self, peek: bool = False) -> AgentStatus:
+        path = "/ipc/status?peek=1" if peek else "/ipc/status"
+        res = self._request("GET", path)
         if res.get("ok") is False:
-            return AgentStatus(online=False)
+            return AgentStatus(online=False, used_minutes=0, quota_minutes=0, remaining_minutes=0)
         return AgentStatus.from_dict(res)
 
     def submit_extra_time_request(self, minutes: int, reason: str) -> Dict[str, Any]:
@@ -364,16 +385,17 @@ class LocalHttpIPCClient(BaseIPCClient):
     def get_today_usage_and_audit(self) -> Dict[str, Any]:
         return self._request("GET", "/ipc/transparency")
 
-    def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> Dict[str, Any]:
-        return self._request(
-            "POST",
-            "/ipc/uninstall",
-            {
-                "parent_password": parent_password,
-                "reason": reason.strip(),
-                "ts": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+    def request_lawful_uninstall(
+        self, parent_password: str, reason: str = "", totp_code: str = ""
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "parent_password": parent_password,
+            "reason": reason.strip(),
+            "ts": datetime.now(timezone.utc).isoformat(),
+        }
+        if totp_code.strip():
+            payload["totp_code"] = totp_code.strip()
+        return self._request("POST", "/ipc/uninstall", payload)
 
     def get_rewards(self) -> Dict[str, Any]:
         return self._request("GET", "/ipc/rewards")
@@ -385,15 +407,22 @@ class LocalHttpIPCClient(BaseIPCClient):
             {"task_id": task_id.strip(), "note": note.strip()},
         )
 
-    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
-        return self._request(
-            "POST",
-            "/ipc/enroll",
-            {
-                "code": code.strip().upper(),
-                "server_url": server_url.strip(),
-            },
-        )
+    def enroll_device(
+        self,
+        code: str,
+        server_url: str = "",
+        parent_password: str = "",
+        totp_code: str = "",
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "code": code.strip().upper(),
+            "server_url": server_url.strip(),
+        }
+        if parent_password:
+            payload["parent_password"] = parent_password
+        if totp_code.strip():
+            payload["totp_code"] = totp_code.strip()
+        return self._request("POST", "/ipc/enroll", payload)
 
 
 class MockIPCClient(BaseIPCClient):
@@ -426,7 +455,7 @@ class MockIPCClient(BaseIPCClient):
             return {"ok": True, "service_action": "STOP_SERVICE_ANTI_ABUSE"}
         return {"ok": True, "service_action": "CONTINUE"}
 
-    def get_status(self) -> AgentStatus:
+    def get_status(self, peek: bool = False) -> AgentStatus:
         return self.status
 
     def submit_extra_time_request(self, minutes: int, reason: str) -> Dict[str, Any]:
@@ -489,7 +518,9 @@ class MockIPCClient(BaseIPCClient):
             ],
         }
 
-    def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> Dict[str, Any]:
+    def request_lawful_uninstall(
+        self, parent_password: str, reason: str = "", totp_code: str = ""
+    ) -> Dict[str, Any]:
         if parent_password != self._demo_parent_password:
             return {"ok": False, "error": "Mật khẩu phụ huynh không đúng."}
         event = {
@@ -524,10 +555,16 @@ class MockIPCClient(BaseIPCClient):
         self.submitted_requests.append(req)
         return {"ok": True, "task": req}
 
-    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
+    def enroll_device(
+        self,
+        code: str,
+        server_url: str = "",
+        parent_password: str = "",
+        totp_code: str = "",
+    ) -> Dict[str, Any]:
         cleaned = code.strip().upper()
-        if len(cleaned) != 8:
-            return {"ok": False, "error": "Mã ghép đôi phải gồm đúng 8 ký tự."}
+        if len(cleaned) != 8 or not cleaned.isalnum():
+            return {"ok": False, "error": "Mã ghép đôi phải gồm đúng 8 ký tự chữ hoặc số."}
         self.status.device_id = f"dev_{cleaned[:4].lower()}"
         return {"ok": True, "device_id": self.status.device_id, "child_id": "child_demo"}
 
@@ -574,6 +611,7 @@ class OGKTrayApp:
         self._block_dialog_cooldown_sec = max(0.0, float(block_dialog_cooldown_sec))
         self._last_block_dialog_at: Dict[Tuple[str, str], float] = {}
         self._block_dialog_lock = threading.Lock()
+        self._tk_dialog_lock = threading.Lock()  # Đảm bảo không mở 2 tk.Tk() đồng thời trên Windows
         self._stop_event = threading.Event()
         self._icon: Any = None
         self.icon_visible: bool = False
@@ -635,18 +673,25 @@ class OGKTrayApp:
         )
 
     def send_heartbeat_once(self) -> Dict[str, Any]:
-        """Gửi 1 nhịp heartbeat sang Service để xác nhận icon đang hiển thị (F5)."""
+        """Gửi 1 nhịp heartbeat sang Service để xác nhận icon đang hiển thị (F5) và báo foreground app (Session 1+)."""
         if isinstance(self.ipc, LocalHttpIPCClient) and self.icon_visible:
+            fg_name, fg_exe = _get_user_foreground_app()
             return self.ipc.send_tray_heartbeat(
                 icon_visible=self.icon_visible,
                 idle_seconds=_get_user_idle_seconds(),
+                foreground_app=fg_name,
+                foreground_exe=fg_exe,
             )
         return self.ipc.send_tray_heartbeat(icon_visible=self.icon_visible)
 
     def poll_once(self) -> List[Dict[str, Any]]:
         """Đồng bộ 1 lần với Agent Service: cập nhật quota, cảnh báo, sự kiện chặn và phản hồi."""
         status = self.ipc.get_status()
-        self.last_status = status
+        if not status.online and status.quota_minutes == 0 and self.last_status.quota_minutes > 0:
+            # Mất kết nối IPC tạm thời: giữ số phút cũ nhưng đánh dấu ngoại tuyến thay vì hiện 90/90 giả
+            self.last_status.online = False
+        else:
+            self.last_status = status
         emitted: List[Dict[str, Any]] = []
 
         # 1. Cảnh báo 10/5/1 phút & ân hạn 60s
@@ -691,16 +736,18 @@ class OGKTrayApp:
     def _run_tk_dialog(self, builder: Callable[[Any], None]) -> None:  # pragma: no cover - GUI
         import tkinter as tk
 
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            builder(root)
-            root.mainloop()
-        finally:
+        # Tuần tự hóa hộp thoại Tkinter (Tk không an toàn khi mở nhiều tk.Tk() song song từ thread khác nhau)
+        with self._tk_dialog_lock:
+            root = tk.Tk()
+            root.withdraw()
             try:
-                root.destroy()
-            except Exception:
-                pass
+                builder(root)
+                root.mainloop()
+            finally:
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
 
     def open_privacy_window(self) -> None:  # pragma: no cover - GUI
         """Màn hình 'Ứng dụng này ghi nhận gì về em?' (NT1)."""
@@ -726,36 +773,38 @@ class OGKTrayApp:
         from tkinter import scrolledtext
 
         data = self.ipc.get_today_usage_and_audit()
-        lines = [
-            f"Xin chào {data.get('child_name', 'Em')}!",
-            f"Thời gian hôm nay: đã dùng {data.get('used_minutes', 0)} / {data.get('quota_minutes', 0)} phút "
-            f"(còn {data.get('remaining_minutes', 0)} phút).",
-            f"Số lần bị chặn hôm nay: {data.get('blocked_count', 0)}",
-        ]
-        groups = data.get("app_group_usage", [])
-        if groups:
+        if data.get("ok") is False:
+            content = (
+                "Hiện chưa kết nối được tới dịch vụ OGK-Agent để tải dữ liệu hôm nay.\n"
+                f"Chi tiết: {data.get('error', 'Không có phản hồi IPC')}"
+            )
+        else:
+            lines = [
+                f"Xin chào {data.get('child_name', 'Em')}!",
+                f"Thời gian hôm nay: đã dùng {data.get('used_minutes', 0)} / {data.get('quota_minutes', 0)} phút "
+                f"(còn {data.get('remaining_minutes', 0)} phút).",
+                f"Số lần bị chặn hôm nay: {data.get('blocked_count', 0)}",
+            ]
+            groups = data.get("app_group_usage", [])
+            if groups:
+                lines.append("")
+                lines.append("--- Ngân sách theo nhóm ứng dụng (F1) ---")
+                for grp in groups:
+                    lim = grp.get("limit_minutes")
+                    lim_txt = "Không giới hạn" if lim is None else f"{lim} phút"
+                    lines.append(f"  • {grp.get('label', grp.get('group_id'))}: {grp.get('used_minutes', 0)} / {lim_txt}")
+            lines.extend(["", "--- Ứng dụng em đã mở ---"])
+            for app in data.get("top_apps", []):
+                lines.append(f"  • {app['subject']}: {app['minutes']} phút")
             lines.append("")
-            lines.append("--- Ngân sách theo nhóm ứng dụng (F1) ---")
-            for grp in groups:
-                lim = grp.get("limit_minutes")
-                lim_txt = "Không giới hạn" if lim is None else f"{lim} phút"
-                lines.append(f"  • {grp.get('label', grp.get('group_id'))}: {grp.get('used_minutes', 0)} / {lim_txt}")
-        lines.extend([
-            "",
-            "--- Ứng dụng em đã mở ---",
-        ])
-        for app in data.get("top_apps", []):
-            lines.append(f"  • {app['subject']}: {app['minutes']} phút")
-        lines.append("")
-        lines.append("--- Trang web chính em đã ghé thăm (chỉ tên miền cấp 2) ---")
-        for dom in data.get("top_domains", []):
-            lines.append(f"  • {dom['subject']}: {dom['count']} lượt")
-        lines.append("")
-        lines.append("--- Nhật ký thay đổi quy định của Ba/Mẹ (NT5) ---")
-        for entry in data.get("audit_logs", []):
-            lines.append(f"  • [{entry.get('ts', '')}] {entry.get('actor', '')}: {entry.get('action', '')}")
-
-        content = "\n".join(lines)
+            lines.append("--- Trang web chính em đã ghé thăm (chỉ tên miền cấp 2) ---")
+            for dom in data.get("top_domains", []):
+                lines.append(f"  • {dom['subject']}: {dom['count']} lượt")
+            lines.append("")
+            lines.append("--- Nhật ký thay đổi quy định của Ba/Mẹ (NT5) ---")
+            for entry in data.get("audit_logs", []):
+                lines.append(f"  • [{entry.get('ts', '')}] {entry.get('actor', '')}: {entry.get('action', '')}")
+            content = "\n".join(lines)
 
         def build(root: Any) -> None:
             win = tk.Toplevel(root)
@@ -776,21 +825,31 @@ class OGKTrayApp:
         from tkinter import messagebox
 
         data = self.ipc.get_rewards()
+        fetch_error = data.get("error") if data.get("ok") is False else None
         tasks = data.get("tasks", [])
+        status_vi = {
+            "assigned": "Chưa làm",
+            "submitted": "Chờ Ba/Mẹ duyệt",
+            "approved": "Đã duyệt",
+            "rejected": "Chưa đạt",
+        }
 
         def build(root: Any) -> None:
             win = tk.Toplevel(root)
             win.title("OGK — Nhiệm vụ thưởng giờ của em")
-            win.geometry("500x360")
+            win.geometry("520x380")
             tk.Label(win, text="Hoàn thành nhiệm vụ để nhận thêm giờ chơi nhé!", font=("Segoe UI", 10, "bold")).pack(pady=(12, 6))
-            if not tasks:
+            if fetch_error:
+                tk.Label(win, text=f"Không tải được danh sách nhiệm vụ: {fetch_error}", fg="#dc2626", wraplength=480).pack(pady=12)
+            elif not tasks:
                 tk.Label(win, text="Hiện chưa có nhiệm vụ nào.").pack(pady=16)
             for t in tasks:
                 row = tk.Frame(win, bd=1, relief=tk.GROOVE, padx=8, pady=6)
                 row.pack(fill=tk.X, padx=12, pady=4)
+                st_label = status_vi.get(str(t.get("status", "")), str(t.get("status", "")))
                 tk.Label(
                     row,
-                    text=f"{t.get('title', '')} (+{t.get('reward_minutes', 0)} phút) [{t.get('status', '')}]",
+                    text=f"{t.get('title', '')} (+{t.get('reward_minutes', 0)} phút) [{st_label}]",
                     anchor="w",
                 ).pack(side=tk.LEFT, fill=tk.X, expand=True)
                 if t.get("status") == "assigned":
@@ -800,9 +859,9 @@ class OGKTrayApp:
                         res = self.ipc.submit_reward_done(task_id, "Con đã làm xong ạ!")
                         if res.get("ok"):
                             messagebox.showinfo("Đã gửi", "Đã báo Ba/Mẹ duyệt nhiệm vụ!", parent=win)
+                            root.quit()
                         else:
                             messagebox.showwarning("Lỗi", str(res.get("error", "Không gửi được")), parent=win)
-                        root.quit()
 
                     tk.Button(row, text="Đã xong!", command=_mark, bg="#16a34a", fg="white", padx=10).pack(side=tk.RIGHT)
             tk.Button(win, text="Đóng", command=root.quit, padx=14, pady=5).pack(pady=10)
@@ -835,9 +894,9 @@ class OGKTrayApp:
                 res = self.ipc.submit_extra_time_request(minutes_var.get(), reason_entry.get())
                 if res.get("ok"):
                     messagebox.showinfo("Đã gửi", "Yêu cầu xin thêm giờ đã được gửi tới Ba/Mẹ!", parent=win)
+                    root.quit()
                 else:
                     messagebox.showwarning("Chưa gửi được", f"Lỗi: {res.get('error', 'Không kết nối được')}", parent=win)
-                root.quit()
 
             tk.Button(win, text="Gửi Ba/Mẹ", command=submit, bg="#2563eb", fg="white", padx=16, pady=6).pack(pady=14)
             win.protocol("WM_DELETE_WINDOW", root.quit)
@@ -871,9 +930,9 @@ class OGKTrayApp:
                 res = self.ipc.submit_false_positive_report(subj, reason_entry.get())
                 if res.get("ok"):
                     messagebox.showinfo("Đã gửi", "Báo cáo chặn nhầm đã gửi tới Ba/Mẹ xem xét!", parent=win)
+                    root.quit()
                 else:
                     messagebox.showwarning("Chưa gửi được", f"Lỗi: {res.get('error', 'Không kết nối được')}", parent=win)
-                root.quit()
 
             tk.Button(win, text="Gửi báo cáo", command=submit, bg="#2563eb", fg="white", padx=16, pady=6).pack(pady=14)
             win.protocol("WM_DELETE_WINDOW", root.quit)
@@ -881,34 +940,42 @@ class OGKTrayApp:
         self._run_tk_dialog(build)
 
     def open_lawful_uninstall_dialog(self) -> None:  # pragma: no cover - GUI
-        """Luồng gỡ cài đặt hợp pháp có xác thực mật khẩu phụ huynh."""
+        """Luồng gỡ cài đặt hợp pháp có xác thực mật khẩu phụ huynh (và mã TOTP nếu có)."""
         import tkinter as tk
         from tkinter import messagebox
 
         def build(root: Any) -> None:
             win = tk.Toplevel(root)
             win.title("OGK — Gỡ cài đặt hợp pháp (Phụ huynh)")
-            win.geometry("420x210")
+            win.geometry("430x270")
             tk.Label(win, text="Nhập mật khẩu Phụ huynh để xác nhận gỡ cài đặt:", font=("Segoe UI", 10, "bold")).pack(
                 pady=(14, 6)
             )
             pw_entry = tk.Entry(win, show="*", width=40)
             pw_entry.pack(padx=12)
+            tk.Label(win, text="Mã 2FA TOTP (nếu phụ huynh đang bật 2FA):").pack(pady=(8, 2))
+            totp_entry = tk.Entry(win, width=20)
+            totp_entry.pack(padx=12)
             tk.Label(win, text="Lý do gỡ (ghi vào nhật ký):").pack(pady=(8, 4))
             reason_entry = tk.Entry(win, width=40)
             reason_entry.pack(padx=12)
 
             def submit() -> None:
-                res = self.ipc.request_lawful_uninstall(pw_entry.get(), reason_entry.get())
+                if isinstance(self.ipc, LocalHttpIPCClient):
+                    res = self.ipc.request_lawful_uninstall(
+                        pw_entry.get(), reason_entry.get(), totp_code=totp_entry.get()
+                    )
+                else:
+                    res = self.ipc.request_lawful_uninstall(pw_entry.get(), reason_entry.get())
                 if res.get("ok"):
                     messagebox.showinfo(
                         "Xác thực thành công",
                         "Đã ghi nhận sự kiện gỡ cài đặt hợp pháp. Phụ huynh có thể gỡ ứng dụng bằng quyền Admin.",
                         parent=win,
                     )
+                    root.quit()
                 else:
                     messagebox.showerror("Từ chối", res.get("error", "Mật khẩu không hợp lệ."), parent=win)
-                root.quit()
 
             tk.Button(win, text="Xác nhận", command=submit, padx=16, pady=6).pack(pady=12)
             win.protocol("WM_DELETE_WINDOW", root.quit)
@@ -959,11 +1026,14 @@ class OGKTrayApp:
     def _background_loop(self) -> None:
         last_hb = 0.0
         while not self._stop_event.is_set():
-            now = time.monotonic()
-            if now - last_hb >= self.heartbeat_interval_sec:
-                self.send_heartbeat_once()
-                last_hb = now
-            self.poll_once()
+            try:
+                now = time.monotonic()
+                if now - last_hb >= self.heartbeat_interval_sec:
+                    self.send_heartbeat_once()
+                    last_hb = now
+                self.poll_once()
+            except Exception as exc:
+                logger.warning("Vòng lặp nền Tray UI gặp lỗi tạm thời: %s", exc)
             self._stop_event.wait(self.poll_interval_sec)
 
     def run(self) -> None:  # pragma: no cover - GUI event loop
@@ -977,21 +1047,36 @@ class OGKTrayApp:
             self.send_heartbeat_once()
             raise RuntimeError("Thiếu thư viện pystray/Pillow để hiển thị khay hệ thống.") from exc
 
+        def _format_local_pause(raw_iso: Optional[str]) -> str:
+            if not raw_iso:
+                return "2h"
+            try:
+                text = raw_iso[:-1] + "+00:00" if raw_iso.endswith("Z") else raw_iso
+                return datetime.fromisoformat(text).astimezone().strftime("%H:%M")
+            except ValueError:
+                return raw_iso
+
         def status_label(_: Any) -> str:
             if self.last_status.parent_paused:
-                return f"Ba/Mẹ đang tạm nghỉ kiểm soát (đến {self.last_status.parent_pause_until or '2h'})"
+                return f"Ba/Mẹ đang tạm nghỉ kiểm soát (đến {_format_local_pause(self.last_status.parent_pause_until)})"
+            if not self.last_status.online:
+                return f"Đang kết nối lại... ({self.last_status.remaining_minutes}/{self.last_status.quota_minutes} phút)"
             return f"Còn lại hôm nay: {self.last_status.remaining_minutes}/{self.last_status.quota_minutes} phút"
 
+        child_app_proc: List[Optional[subprocess.Popen[Any]]] = [None]
+
         def open_main_app(icon: Any, item: Any) -> None:
-            def _launch() -> None:
-                try:
-                    from src.child_app import OGKChildDesktopApp
-                except ImportError:
-                    from agent.src.child_app import OGKChildDesktopApp
-
-                OGKChildDesktopApp(ipc_client=self.ipc).run()
-
-            threading.Thread(target=_launch, daemon=True).start()
+            cur = child_app_proc[0]
+            if cur is not None and cur.poll() is None:
+                return
+            script_path = Path(__file__).resolve().with_name("child_app.py")
+            cmd = [sys.executable, str(script_path), "--peek"]
+            if isinstance(self.ipc, MockIPCClient):
+                cmd.append("--demo")
+            try:
+                child_app_proc[0] = subprocess.Popen(cmd)
+            except Exception as exc:
+                logger.warning("Không mở được OGK Child App: %s", exc)
 
         menu = Menu(
             MenuItem("Mở ứng dụng OGK (Màn hình chính)", open_main_app, default=True),
@@ -1023,12 +1108,10 @@ class OGKTrayApp:
             self.send_startup_transparency_notice()
             threading.Thread(target=self._background_loop, daemon=True).start()
 
-        prev_sigint: Any = None
+        prev_handlers: Dict[int, Any] = {}
         is_main_thread = threading.current_thread() is threading.main_thread()
         if is_main_thread:
-            prev_sigint = signal.getsignal(signal.SIGINT)
-
-            def _handle_sigint(_signum: int, _frame: Any) -> None:
+            def _handle_stop_sig(_signum: int, _frame: Any) -> None:
                 self._stop_event.set()
                 if self._icon is not None:
                     try:
@@ -1036,7 +1119,14 @@ class OGKTrayApp:
                     except Exception:
                         pass
 
-            signal.signal(signal.SIGINT, _handle_sigint)
+            for sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+                sig = getattr(signal, sig_name, None)
+                if sig is not None:
+                    try:
+                        prev_handlers[sig] = signal.getsignal(sig)
+                        signal.signal(sig, _handle_stop_sig)
+                    except (OSError, ValueError):
+                        pass
 
         try:
             if sys.platform == "win32" and hasattr(self._icon, "run_detached"):
@@ -1049,9 +1139,19 @@ class OGKTrayApp:
         except KeyboardInterrupt:
             pass
         finally:
-            if is_main_thread and prev_sigint is not None:
-                signal.signal(signal.SIGINT, prev_sigint)
+            if is_main_thread:
+                for sig, prev in prev_handlers.items():
+                    try:
+                        signal.signal(sig, prev)
+                    except (OSError, ValueError):
+                        pass
             self._stop_event.set()
+            proc = child_app_proc[0]
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
             if self._icon is not None:
                 try:
                     self._icon.stop()
@@ -1067,14 +1167,22 @@ def _get_user_idle_seconds() -> Optional[float]:
         return None
     try:
         import ctypes
+        from ctypes import wintypes
 
         class LASTINPUTINFO(ctypes.Structure):
             _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+        user32.GetLastInputInfo.restype = wintypes.BOOL
+        kernel32.GetTickCount64.argtypes = []
+        kernel32.GetTickCount64.restype = ctypes.c_uint64
+
         lii = LASTINPUTINFO()
         lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-            now_ms = ctypes.windll.kernel32.GetTickCount64() & 0xFFFFFFFF
+        if user32.GetLastInputInfo(ctypes.byref(lii)):
+            now_ms = int(kernel32.GetTickCount64()) & 0xFFFFFFFF
             millis = (now_ms - lii.dwTime) & 0xFFFFFFFF
             return max(0.0, millis / 1000.0)
     except Exception:
@@ -1082,30 +1190,77 @@ def _get_user_idle_seconds() -> Optional[float]:
     return None
 
 
+def _get_user_foreground_app() -> Tuple[Optional[str], Optional[str]]:
+    """Lấy (tên tiến trình, đường dẫn exe) của cửa sổ đang mở trong User Session 1+ (NT2: không lấy tiêu đề)."""
+    if sys.platform != "win32":
+        return None, None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import psutil
+
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None, None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return None, None
+        proc = psutil.Process(pid.value)
+        name = proc.name()
+        try:
+            exe_path = proc.exe()
+        except (psutil.AccessDenied, psutil.NoSuchProcess):
+            exe_path = None
+        return (name.strip().lower() if name else None), exe_path
+    except Exception:
+        return None, None
+
+
 def _load_default_ipc_token() -> str:
     env_tok = os.environ.get("OGK_IPC_TOKEN", "").strip()
     if env_tok:
         return env_tok
+    explicit_file = os.environ.get("OGK_IPC_TOKEN_FILE", "").strip()
+    if explicit_file:
+        try:
+            if os.path.exists(explicit_file):
+                with open(explicit_file, "r", encoding="utf-8") as fh:
+                    tok = fh.read().strip()
+                    if tok:
+                        return tok
+        except OSError:
+            pass
     local_dev_token = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "data",
         "ipc_token.txt",
     )
+    # Chọn tệp token được cập nhật gần nhất giữa ProgramData và agent/data để tránh lệch token cũ/mới
     candidates = [
-        os.environ.get("OGK_IPC_TOKEN_FILE", ""),
         r"C:\ProgramData\OGK-Agent-IPC\ipc_token.txt",
         r"C:\ProgramData\OGK-Agent\ipc_token.txt",
         local_dev_token,
     ]
+    existing: List[Tuple[float, str]] = []
     for token_file in candidates:
-        if not token_file:
-            continue
         try:
-            if os.path.exists(token_file):
-                with open(token_file, "r", encoding="utf-8") as fh:
-                    tok = fh.read().strip()
-                    if tok:
-                        return tok
+            if os.path.isfile(token_file):
+                existing.append((os.path.getmtime(token_file), token_file))
+        except OSError:
+            continue
+    for _, token_file in sorted(existing, key=lambda x: x[0], reverse=True):
+        try:
+            with open(token_file, "r", encoding="utf-8") as fh:
+                tok = fh.read().strip()
+                if tok:
+                    return tok
         except OSError:
             continue
     return ""

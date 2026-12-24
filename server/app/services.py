@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import posixpath
 import re
+import threading
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from fastapi import HTTPException, Request, WebSocket
 from sqlalchemy import delete, func, select, update
@@ -32,12 +35,13 @@ from app.models import (
     PendingCommand,
     Policy,
     RewardTask,
+    SystemMeta,
     User,
     WebSession,
     new_id,
     utcnow,
 )
-from app.security import client_ip, decrypt_field, iso, sign_policy
+from app.security import client_ip, decrypt_field, iso, sign_policy, tokens_equal
 
 logger = logging.getLogger("ogk.services")
 
@@ -99,7 +103,9 @@ POLICY_FIELDS_EDITABLE = {
     "offline_fallback",
 }
 
-_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9-]{2,63}$"
+)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _GROUP_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 # Hậu tố 2 cấp phổ biến ở VN và quốc tế để rút gọn về "tên miền cấp hai" (F3)
@@ -205,6 +211,48 @@ def minimize_subject(event_type: str, subject: str) -> str:
 # Audit log & Hash Chain (F4, F5, NT5)
 # ---------------------------------------------------------------------------
 GENESIS_AUDIT_HASH = "0" * 64
+AUDIT_PRUNED_ANCHOR_KEY = "audit_pruned_anchor"
+_AUDIT_WRITE_LOCK = threading.Lock()
+
+
+def _sign_audit_anchor(last_id: int, last_hash: str) -> str:
+    key = get_settings().policy_hmac_secret.encode("utf-8")
+    msg = f"audit-anchor:{last_id}:{last_hash}".encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def _load_audit_pruned_anchor(db: Session) -> dict[str, Any] | None:
+    row = db.get(SystemMeta, AUDIT_PRUNED_ANCHOR_KEY)
+    if row is None:
+        return None
+    try:
+        data = json.loads(row.value)
+        last_id = int(data["last_pruned_id"])
+        last_hash = str(data["last_pruned_hash"])
+        sig = str(data["hmac"])
+    except (ValueError, KeyError, TypeError):
+        return {"invalid": True}
+    expected = _sign_audit_anchor(last_id, last_hash)
+    if not tokens_equal(sig, expected):
+        return {"invalid": True}
+    return {"last_pruned_id": last_id, "last_pruned_hash": last_hash}
+
+
+def _save_audit_pruned_anchor(db: Session, last_id: int, last_hash: str) -> None:
+    payload = json.dumps(
+        {
+            "last_pruned_id": last_id,
+            "last_pruned_hash": last_hash,
+            "hmac": _sign_audit_anchor(last_id, last_hash),
+        },
+        separators=(",", ":"),
+    )
+    row = db.get(SystemMeta, AUDIT_PRUNED_ANCHOR_KEY)
+    if row is None:
+        db.add(SystemMeta(key=AUDIT_PRUNED_ANCHOR_KEY, value=payload, updated_at=utcnow()))
+    else:
+        row.value = payload
+        row.updated_at = utcnow()
 
 
 def compute_audit_hash(entry: AuditLog, prev_hash: str) -> str:
@@ -229,26 +277,59 @@ def compute_audit_hash(entry: AuditLog, prev_hash: str) -> str:
 def verify_audit_chain(db: Session) -> dict[str, Any]:
     """Kiểm tra tính toàn vẹn chuỗi băm SHA-256 của toàn bộ bảng audit_logs."""
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.asc())).all()
+    anchor = _load_audit_pruned_anchor(db)
+    if anchor and anchor.get("invalid"):
+        return {
+            "valid": False,
+            "checked": 0,
+            "legacy_unhashed": 0,
+            "anchor_pruned": False,
+            "broken_at_id": None,
+            "reason": "Điểm neo kiểm toán sau khi dọn dữ liệu (audit_pruned_anchor) đã bị giả mạo.",
+        }
+
     prev_expected: str | None = None
     checked = 0
     legacy_unhashed = 0
     anchor_pruned = False
     for row in rows:
         if row.entry_hash is None:
-            legacy_unhashed += 1
-            continue
-        if prev_expected is None:
-            if not row.prev_hash:
+            if prev_expected is not None:
                 return {
                     "valid": False,
                     "checked": checked,
                     "legacy_unhashed": legacy_unhashed,
                     "anchor_pruned": anchor_pruned,
                     "broken_at_id": row.id,
-                    "reason": f"Bản ghi #{row.id} thiếu prev_hash.",
+                    "reason": f"Bản ghi #{row.id} thiếu entry_hash sau khi chuỗi băm đã bắt đầu (nghi xóa mã băm).",
+                }
+            legacy_unhashed += 1
+            continue
+        if prev_expected is None:
+            if not row.prev_hash or not _SHA256_RE.match(row.prev_hash):
+                return {
+                    "valid": False,
+                    "checked": checked,
+                    "legacy_unhashed": legacy_unhashed,
+                    "anchor_pruned": anchor_pruned,
+                    "broken_at_id": row.id,
+                    "reason": f"Bản ghi #{row.id} thiếu hoặc sai định dạng prev_hash.",
                 }
             if row.prev_hash != GENESIS_AUDIT_HASH:
-                anchor_pruned = True
+                if anchor and tokens_equal(row.prev_hash, str(anchor["last_pruned_hash"])):
+                    anchor_pruned = True
+                else:
+                    return {
+                        "valid": False,
+                        "checked": checked,
+                        "legacy_unhashed": legacy_unhashed,
+                        "anchor_pruned": False,
+                        "broken_at_id": row.id,
+                        "reason": (
+                            f"Chuỗi băm tại bản ghi #{row.id} không bắt đầu từ GENESIS "
+                            "và không khớp điểm neo dọn dữ liệu hợp lệ."
+                        ),
+                    }
             link_prev = row.prev_hash
         else:
             if row.prev_hash != prev_expected:
@@ -262,7 +343,7 @@ def verify_audit_chain(db: Session) -> dict[str, Any]:
                 }
             link_prev = prev_expected
         recomputed = compute_audit_hash(row, link_prev)
-        if row.entry_hash != recomputed:
+        if not tokens_equal(row.entry_hash, recomputed):
             return {
                 "valid": False,
                 "checked": checked,
@@ -276,7 +357,7 @@ def verify_audit_chain(db: Session) -> dict[str, Any]:
     msg = (
         f"Chuỗi băm hợp lệ ({checked} bản ghi được kiểm chứng)."
         if not anchor_pruned
-        else f"Chuỗi băm liên kết hợp lệ ({checked} bản ghi; bản ghi cũ hơn đã được dọn theo hạn lưu trữ)."
+        else f"Chuỗi băm liên kết hợp lệ ({checked} bản ghi; bản ghi cũ hơn đã được dọn theo hạn lưu trữ có neo HMAC)."
     )
     if legacy_unhashed:
         msg += f" Bỏ qua {legacy_unhashed} bản ghi cũ trước khi bật hash chain."
@@ -312,28 +393,33 @@ def audit(
     actor_label: str | None = None,
     ip: str | None = None,
 ) -> AuditLog:
-    db.flush()
-    prev_entry_hash = db.scalar(
-        select(AuditLog.entry_hash).where(AuditLog.entry_hash.is_not(None)).order_by(AuditLog.id.desc()).limit(1)
-    )
-    prev_hash = prev_entry_hash or GENESIS_AUDIT_HASH
-    entry = AuditLog(
-        ts=utcnow(),
-        actor_user_id=actor.id if actor else None,
-        actor_label=actor_label or (actor.username if actor else "system"),
-        ip=ip or (client_ip(request) if request is not None else None),
-        action=action,
-        target_type=target_type,
-        target_id=target_id,
-        child_id=child_id,
-        old_value=_to_text(old_value),
-        new_value=_to_text(new_value),
-        prev_hash=prev_hash,
-    )
-    entry.entry_hash = compute_audit_hash(entry, prev_hash)
-    db.add(entry)
-    db.flush()
-    return entry
+    with _AUDIT_WRITE_LOCK:
+        db.flush()
+        prev_entry_hash = db.scalar(
+            select(AuditLog.entry_hash).where(AuditLog.entry_hash.is_not(None)).order_by(AuditLog.id.desc()).limit(1)
+        )
+        if not prev_entry_hash:
+            anchor = _load_audit_pruned_anchor(db)
+            if anchor and not anchor.get("invalid"):
+                prev_entry_hash = str(anchor["last_pruned_hash"])
+        prev_hash = prev_entry_hash or GENESIS_AUDIT_HASH
+        entry = AuditLog(
+            ts=utcnow(),
+            actor_user_id=actor.id if actor else None,
+            actor_label=actor_label or (actor.username if actor else "system"),
+            ip=ip or (client_ip(request) if request is not None else None),
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            child_id=child_id,
+            old_value=_to_text(old_value),
+            new_value=_to_text(new_value),
+            prev_hash=prev_hash,
+        )
+        entry.entry_hash = compute_audit_hash(entry, prev_hash)
+        db.add(entry)
+        db.flush()
+        return entry
 
 
 def describe_audit(entry: AuditLog) -> str:
@@ -423,11 +509,21 @@ _BOOL_STR = {"true": True, "1": True, "on": True, "false": False, "0": False, "o
 
 
 def domain_overlaps(domain: str, others: set[str]) -> bool:
-    """True nếu ``domain`` trùng, là tên miền con, hoặc là tên miền cha của một phần tử ``others``."""
+    """True nếu ``domain`` trùng, là tên miền con, hoặc là tên miền cha của một phần tử ``others`` (dùng bảo vệ NT6)."""
     return any(domain == o or domain.endswith("." + o) or o.endswith("." + domain) for o in others)
 
 
-def resolve_category_domains(db: Session, groups: list[str], whitelist: set[str]) -> list[str]:
+def _domain_covered_by(domain: str, allowed: set[str]) -> bool:
+    """True chỉ khi ``domain`` trùng hoặc là tên miền con của một mục trong ``allowed`` (KHÔNG xóa domain cha)."""
+    return any(domain == a or domain.endswith("." + a) for a in allowed)
+
+
+def resolve_category_domains(
+    db: Session,
+    groups: list[str],
+    whitelist: set[str],
+    allowed: set[str] | None = None,
+) -> list[str]:
     """Danh sách tên miền thuộc các nhóm bị chặn (agent nạp vào DNS proxy)."""
     if not groups:
         return []
@@ -436,7 +532,11 @@ def resolve_category_domains(db: Session, groups: list[str], whitelist: set[str]
             (DomainCategory.category.in_(groups)) | (DomainCategory.tag.in_(groups))
         )
     ).all()
-    return sorted({d for d in rows if not domain_overlaps(d, whitelist)})
+    allowed_set = allowed or set()
+    return sorted({
+        d for d in rows
+        if not domain_overlaps(d, whitelist) and not _domain_covered_by(d, allowed_set)
+    })
 
 
 def _nt6_set(db: Session) -> set[str]:
@@ -452,9 +552,10 @@ def build_signed_document(db: Session, body: dict[str, Any]) -> dict[str, Any]:
     whitelist = set(doc.get("permanent_whitelist_domains", [])) | _nt6_set(db)
     doc["permanent_whitelist_domains"] = sorted(whitelist)
     # allowed_domains: ngoại lệ phụ huynh duyệt (vd. sau yêu cầu "chặn nhầm" của trẻ)
+    # Chỉ loại bỏ mục trùng hoặc subdomain của allowed_domains; giữ nguyên domain cha để Agent ưu tiên allowed_domains trước
     allowed = set(doc.get("allowed_domains", []))
     doc["category_blocked_domains"] = resolve_category_domains(
-        db, list(doc.get("blocked_categories", [])), whitelist | allowed
+        db, list(doc.get("blocked_categories", [])), whitelist, allowed=allowed
     )
     doc["issued_at"] = iso(utcnow())
     doc["signature_hmac"] = sign_policy(doc)
@@ -463,6 +564,30 @@ def build_signed_document(db: Session, body: dict[str, Any]) -> dict[str, Any]:
 
 def _bad(msg: str) -> HTTPException:
     return HTTPException(422, msg)
+
+
+def _parse_strict_int(val: Any, field_name: str) -> int:
+    if isinstance(val, bool) or isinstance(val, float):
+        raise _bad(f"{field_name} phải là số nguyên")
+    if isinstance(val, str):
+        s = val.strip()
+        if not s or (s.startswith(("+", "-")) and not s[1:].isdigit()) or (not s.startswith(("+", "-")) and not s.isdigit()):
+            raise _bad(f"{field_name} phải là số nguyên")
+        return int(s)
+    if isinstance(val, int):
+        return val
+    raise _bad(f"{field_name} phải là số nguyên")
+
+
+def canonicalize_url_path(raw_path: str) -> str:
+    """Chuẩn hóa đường dẫn URL (giải mã %xx, gộp //, xử lý . và ..) chống vượt rào."""
+    clean = unquote(str(raw_path or "/")).split("?", 1)[0].split("#", 1)[0].strip()
+    if not clean.startswith("/"):
+        clean = "/" + clean
+    norm = posixpath.normpath(clean)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    return (norm.rstrip("/") or "/").lower()
 
 
 def _clean_app_entries(apps: Any, field_name: str, *, require_sha256: bool) -> list[dict[str, str]]:
@@ -506,10 +631,7 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
 
     for key in ("daily_quota_weekday_min", "daily_quota_weekend_min"):
         if key in changes:
-            try:
-                val = int(changes[key])
-            except (TypeError, ValueError) as exc:
-                raise _bad(f"{key} phải là số nguyên") from exc
+            val = _parse_strict_int(changes[key], key)
             if not 0 <= val <= 24 * 60:
                 raise _bad(f"{key} phải trong khoảng 0–1440 phút")
             out[key] = val
@@ -550,10 +672,7 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
             if raw_limit is None or raw_limit == "":
                 limit_min = None
             else:
-                try:
-                    limit_min = int(raw_limit)
-                except (TypeError, ValueError) as exc:
-                    raise _bad(f"daily_limit_min của nhóm {gid} phải là số nguyên hoặc null") from exc
+                limit_min = _parse_strict_int(raw_limit, f"daily_limit_min của nhóm {gid}")
                 if not 1 <= limit_min <= 24 * 60:
                     raise _bad(f"daily_limit_min của nhóm {gid} phải trong khoảng 1–1440 phút")
             exempt = _parse_bool(
@@ -607,16 +726,16 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
         if bad:
             raise _bad(f"Tên miền không hợp lệ: {bad[0]}")
         out["allowed_domains"] = sorted(allowed_clean)
-        # Agent chặn theo hậu tố và không đọc allowed_domains → phải gỡ mọi mục chặn còn "phủ" lên
-        # tên miền được phép (cùng tên, tên miền con, hoặc tên miền cha), nếu không duyệt xong vẫn bị chặn.
+        # Chỉ gỡ mục chặn trùng khớp hoặc là subdomain của allowed_domains (không bao giờ gỡ domain cha
+        # như roblox.com khi phụ huynh chỉ duyệt một subdomain ok.roblox.com — Agent kiểm tra allowed_domains trước).
         out["custom_blocked_domains"] = [
-            d for d in out.get("custom_blocked_domains", []) if not domain_overlaps(d, allowed_clean)
+            d for d in out.get("custom_blocked_domains", []) if not _domain_covered_by(d, allowed_clean)
         ]
 
     if "custom_blocked_domains" in changes and "allowed_domains" not in changes:
         # Phụ huynh chủ động chặn lại một tên miền từng được phép → bỏ khỏi allowed_domains
         newly = set(out["custom_blocked_domains"]) - set(current.get("custom_blocked_domains", []))
-        out["allowed_domains"] = [a for a in out.get("allowed_domains", []) if not domain_overlaps(a, newly)]
+        out["allowed_domains"] = [a for a in out.get("allowed_domains", []) if not _domain_covered_by(a, newly)]
 
     if "safesearch_enforced" in changes:
         out["safesearch_enforced"] = _parse_bool(changes["safesearch_enforced"], "safesearch_enforced")
@@ -647,21 +766,18 @@ def validate_policy_changes(db: Session, changes: dict[str, Any], current: dict[
                 host_part, path_part = text.split("/", 1)
                 host = normalize_domain(host_part)
                 path = "/" + path_part.split("?", 1)[0].split("#", 1)[0]
-            path = "/" + path.strip().strip("/")
+            path = canonicalize_url_path(path)
             if not is_valid_domain(host):
                 raise _bad(f"Tên miền không hợp lệ trong blocked_url_paths: {raw}")
             if path == "/" or any(ch.isspace() for ch in path) or len(path) > 200:
                 raise _bad(f"Đường dẫn không hợp lệ trong blocked_url_paths: {raw}")
             if any(host == w or host.endswith("." + w) or w.endswith("." + host) for w in nt6):
                 raise _bad(f"{host} thuộc danh sách miễn chặn vĩnh viễn (NT6), không thể chặn đường dẫn.")
-            cleaned_paths.add(f"{host}{path.lower()}")
+            cleaned_paths.add(f"{host}{path}")
         out["blocked_url_paths"] = sorted(cleaned_paths)
 
     if "offline_grace_days" in changes:
-        try:
-            days = int(changes["offline_grace_days"])
-        except (TypeError, ValueError) as exc:
-            raise _bad("offline_grace_days phải là số nguyên") from exc
+        days = _parse_strict_int(changes["offline_grace_days"], "offline_grace_days")
         if not 1 <= days <= 30:
             raise _bad("offline_grace_days phải trong khoảng 1–30")
         out["offline_grace_days"] = days
@@ -943,6 +1059,7 @@ async def dispatch_command(
 ) -> PendingCommand:
     if action not in COMMAND_ACTIONS:
         raise _bad("Lệnh không hợp lệ. Chỉ nhận: " + ", ".join(COMMAND_ACTIONS))
+    cleared_pause_child: Child | None = None
     if action == "LOCK_NOW":
         child = db.get(Child, device.child_id)
         if child is not None:
@@ -952,6 +1069,7 @@ async def dispatch_command(
                 updated = dict(body)
                 updated["parent_pause_until"] = None
                 _bump_and_sign_policy(db, child, pol, updated, actor)
+                cleared_pause_child = child
     cmd = PendingCommand(device_id=device.id, action=action, created_by=actor.id if actor else None)
     db.add(cmd)
     db.commit()
@@ -959,6 +1077,8 @@ async def dispatch_command(
         # Đã "giành" lệnh (delivered_at) TRƯỚC khi gửi → heartbeat chạy song song không giao trùng
         if not await command_hub.send(device.id, command_message(cmd)):
             release_command(db, cmd.id)  # gửi thất bại → trả lại hàng đợi cho heartbeat
+    if cleared_pause_child is not None:
+        await notify_policy_sync(cleared_pause_child)
     db.refresh(cmd)
     return cmd
 
@@ -1029,9 +1149,10 @@ def build_report(db: Session, child_id: str, days: int = 7) -> dict[str, Any]:
             {"date": d.isoformat(), "label": label, "minutes": round(usage_map.get(d.isoformat(), 0) / 60)}
         )
 
+    end_utc = utcnow() + timedelta(minutes=5)
     events = db.execute(
         select(Event.type, Event.subject, Event.duration_sec).where(
-            Event.child_id == child_id, Event.ts >= start_utc
+            Event.child_id == child_id, Event.ts >= start_utc, Event.ts <= end_utc
         )
     ).all()
     app_minutes: Counter[str] = Counter()
@@ -1218,6 +1339,18 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[str, int]:
     cutoff = now - timedelta(days=settings.retention_days)
     audit_cutoff = now - timedelta(days=settings.audit_retention_days)
     cutoff_day = (local_now(now) - timedelta(days=settings.retention_days)).strftime("%Y-%m-%d")
+    # Trước khi dọn audit_logs quá hạn, ghi lại điểm neo HMAC của bản ghi có hash cuối cùng bị xóa
+    with _AUDIT_WRITE_LOCK:
+        pruned_tail = db.scalar(
+            select(AuditLog)
+            .where(AuditLog.ts < audit_cutoff, AuditLog.entry_hash.is_not(None))
+            .order_by(AuditLog.id.desc())
+            .limit(1)
+        )
+        if pruned_tail is not None and pruned_tail.entry_hash:
+            _save_audit_pruned_anchor(db, pruned_tail.id, pruned_tail.entry_hash)
+        audit_deleted = db.execute(delete(AuditLog).where(AuditLog.ts < audit_cutoff)).rowcount or 0
+
     counts = {
         "events": db.execute(delete(Event).where(Event.ts < cutoff)).rowcount or 0,
         "daily_usage": db.execute(delete(DailyUsage).where(DailyUsage.day < cutoff_day)).rowcount or 0,
@@ -1229,7 +1362,7 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[str, int]:
         or 0,
         "reward_tasks": db.execute(delete(RewardTask).where(RewardTask.created_at < cutoff)).rowcount
         or 0,
-        "audit_logs": db.execute(delete(AuditLog).where(AuditLog.ts < audit_cutoff)).rowcount or 0,
+        "audit_logs": audit_deleted,
         "commands": db.execute(
             # chỉ dọn lệnh ĐÃ giao: lệnh WIPE_LOCAL_DATA chưa giao phải chờ máy trẻ online lại
             delete(PendingCommand).where(

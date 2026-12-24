@@ -17,7 +17,7 @@
   <div class="bar-chart" aria-label="Biểu đồ thời lượng sử dụng 7 ngày">
     {% set max_val = report.max_daily_minutes if report.max_daily_minutes > 0 else 1 %}
     {% for day in report.daily_usage %}
-      {% set pct = (day.minutes * 100 / max_val) | round(0) %}
+      {% set pct = (day.minutes * 100 / max_val) | round(0) | int %}
       <div class="bar-col">
         <span class="bar-val">{{ day.minutes }}p</span>
         <div class="bar-fill" style="height: {{ pct }}%;"></div>
@@ -39,6 +39,8 @@
         <tbody>
           {% for app in report.top_apps %}
             <tr><td><code>{{ app.subject }}</code></td><td>{{ app.minutes }} phút</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa ghi nhận hoạt động ứng dụng nào trong 7 ngày qua.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -53,6 +55,8 @@
         <tbody>
           {% for dom in report.top_domains %}
             <tr><td><code>{{ dom.subject }}</code></td><td>{{ dom.count }}</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa ghi nhận truy vấn tên miền nào trong 7 ngày qua.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -88,34 +92,36 @@
             <td><code>{{ log.ip }}</code></td>
             <td>{{ log.action }}</td>
           </tr>
+        {% else %}
+          <tr><td colspan="4" class="muted">Chưa có bản ghi kiểm toán nào.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 
-<section class="card" style="border-color: #fecaca; background: #fffafa;">
+<section class="card" style="border-color: rgba(225, 29, 72, 0.35); background: var(--danger-soft);">
   <div class="card-header">
     <h3 style="color: var(--danger);">Xóa dữ liệu hoạt động</h3>
   </div>
   <p class="muted" style="margin-top:0;">
-    Xóa toàn bộ lịch sử sử dụng của <strong>{{ selected_child.name }}</strong> trên máy chủ đồng thời dọn sạch dữ liệu lưu tạm trên máy tính của con.
+    Xóa toàn bộ lịch sử sử dụng của <strong>{{ selected_child.name }}</strong> trên máy chủ đồng thời dọn sạch bộ nhớ đệm hoạt động trên máy tính của con (thiết bị vẫn giữ ghép đôi, không cần nhập mã ghép đôi lại).
   </p>
-  <form id="wipe-data-form" method="post" action="/dashboard/children/{{ selected_child.child_id }}/wipe">
+  <form id="wipe-data-form" method="post" action="/dashboard/children/{{ selected_child.child_id }}/wipe" data-confirm="Bạn chắc chắn muốn XÓA TOÀN BỘ dữ liệu hoạt động của trẻ trên cả OGK-Server và bộ nhớ đệm OGK-Agent? (Thiết bị vẫn giữ ghép đôi). Thao tác này không thể hoàn tác.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <button type="submit" class="btn btn-danger">Xóa toàn bộ dữ liệu của con tôi</button>
   </form>
 </section>
 
 {% if role == 'admin' %}
-<section class="card" style="margin-top: 1rem; border-color: #bfdbfe; background: #f8fbff;">
+<section class="card" style="margin-top: 1rem; border-color: rgba(99, 102, 241, 0.35); background: var(--primary-soft);">
   <div class="card-header">
     <h3>Quản trị Hệ thống (Admin — Lưu trữ 90 ngày)</h3>
   </div>
   <p class="muted" style="margin-top:0;">
     Chạy ngay tác vụ dọn dẹp các sự kiện, phiên đăng nhập và mã ghép đôi đã quá hạn lưu trữ theo chính sách 90 ngày (F3).
   </p>
-  <form method="post" action="/dashboard/admin/purge">
+  <form method="post" action="/dashboard/admin/purge" data-confirm="Chạy tác vụ dọn dẹp dữ liệu quá hạn lưu trữ 90 ngày ngay bây giờ?">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <button type="submit" class="btn btn-primary btn-sm">Chạy dọn dữ liệu quá hạn ngay</button>
   </form>

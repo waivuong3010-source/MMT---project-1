@@ -6,7 +6,10 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import posixpath
+import threading
 from typing import Any
+from urllib.parse import unquote
 
 from src.local_store import LocalStore
 
@@ -16,6 +19,12 @@ DEFAULT_PERMANENT_WHITELIST: frozenset[str] = frozenset({
     "tongdai111.vn",
     "chinhphu.vn",
     "moet.gov.vn",
+    "vnedu.vn",
+    "hcm.edu.vn",
+    "hanoi.edu.vn",
+    "csdl.moet.gov.vn",
+    "bocongan.gov.vn",
+    "moh.gov.vn",
 })
 
 
@@ -37,11 +46,23 @@ def compute_policy_hmac(policy: dict[str, Any], secret_key: str) -> str:
 
 def verify_policy_hmac(policy: dict[str, Any], secret_key: str) -> bool:
     """Kiểm tra chữ ký HMAC-SHA256 của Policy bằng so sánh hằng thời gian."""
+    if not secret_key:
+        return False
     sig = policy.get("signature_hmac")
     if not isinstance(sig, str) or not sig:
         return False
     expected = compute_policy_hmac(policy, secret_key)
-    return hmac.compare_digest(sig.lower(), expected.lower())
+    return hmac.compare_digest(sig.lower().encode("utf-8"), expected.lower().encode("utf-8"))
+
+
+def _canonical_url_path(raw_path: str) -> str:
+    clean = unquote(str(raw_path or "/")).split("?", 1)[0].split("#", 1)[0].strip()
+    if not clean.startswith("/"):
+        clean = "/" + clean
+    norm = posixpath.normpath(clean)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    return (norm.rstrip("/") or "/").lower()
 
 
 def _normalize_domain(domain: str) -> str:
@@ -58,31 +79,76 @@ def _domain_matches(target: str, rule_domain: str) -> bool:
 
 
 class PolicyEnforcer:
-    """Xác minh, lưu trữ và tra cứu luật từ Policy JSON hiện hành."""
+    """Xác minh, lưu trữ và tra cứu luật từ Policy JSON hiện hành (thread-safe)."""
 
     def __init__(self, store: LocalStore, hmac_secret: str) -> None:
         self._store = store
         self._hmac_secret = hmac_secret
-        self._policy: dict[str, Any] | None = store.get_policy()
+        self._lock = threading.RLock()
+        self._policy: dict[str, Any] | None = None
+        cached = store.get_policy()
+        if cached is not None:
+            enrolled_child = store.get_state("child_id")
+            cached_child = cached.get("child_id")
+            child_ok = not (enrolled_child and cached_child and str(cached_child) != str(enrolled_child))
+            # Xác minh lại chữ ký HMAC của policy cache khi khởi động (chống sửa trực tiếp SQLite)
+            if child_ok and verify_policy_hmac(cached, self._hmac_secret):
+                self._policy = cached
+            elif not child_ok or self._hmac_secret:
+                # Xóa cache sai trẻ hoặc bị sửa trái phép chữ ký để tránh giữ dữ liệu bẩn trên đĩa
+                store.clear_policy()
 
     @property
     def current_policy(self) -> dict[str, Any] | None:
-        return self._policy
+        with self._lock:
+            return self._policy
+
+    def set_hmac_secret(self, secret: str) -> None:
+        """Cập nhật khóa HMAC (ví dụ ngay sau khi ghép đôi nhận hmac_secret từ Server)."""
+        with self._lock:
+            self._hmac_secret = secret
+
+    def clear_policy(self) -> None:
+        """Xóa chính sách hiện hành trong bộ nhớ (khi wipe hoặc ghép đôi sang trẻ mới)."""
+        with self._lock:
+            self._policy = None
 
     def apply_policy(self, policy: dict[str, Any]) -> bool:
-        """Xác minh HMAC & phiên bản trước khi lưu cache và áp dụng."""
-        if not verify_policy_hmac(policy, self._hmac_secret):
+        """Xác minh HMAC, đúng child_id & chống hạ cấp phiên bản trước khi lưu cache và áp dụng."""
+        if not isinstance(policy, dict):
             return False
+        with self._lock:
+            if not verify_policy_hmac(policy, self._hmac_secret):
+                return False
 
-        new_version = int(policy.get("policy_version", 0))
-        current_version = self._store.get_policy_version()
-        if new_version < current_version:
-            # Chống tấn công hạ cấp phiên bản chính sách (rollback)
-            return False
+            raw_ver = policy.get("policy_version", 0)
+            if isinstance(raw_ver, bool):
+                return False
+            try:
+                new_version = int(raw_ver)
+            except (TypeError, ValueError):
+                return False
+            if new_version < 0:
+                return False
 
-        self._store.save_policy(policy)
-        self._policy = policy
-        return True
+            # Nếu thiết bị đã ghép đôi với 1 child_id cụ thể, từ chối policy của trẻ khác
+            enrolled_child = self._store.get_state("child_id")
+            pol_child = policy.get("child_id")
+            if enrolled_child and pol_child and str(pol_child) != str(enrolled_child):
+                return False
+
+            # Chống hạ cấp phiên bản trong cùng một hồ sơ trẻ (nếu đổi hồ sơ trẻ thì không so version cũ)
+            cached = self._store.get_policy()
+            same_child = True
+            if cached is not None and cached.get("child_id") and pol_child:
+                same_child = str(cached.get("child_id")) == str(pol_child)
+            current_version = self._store.get_policy_version() if same_child else 0
+            if new_version < current_version:
+                return False
+
+            self._store.save_policy(policy)
+            self._policy = policy
+            return True
 
     def is_domain_whitelisted(self, domain: str) -> bool:
         """Kiểm tra tên miền có thuộc whitelist vĩnh viễn NT6 hay không."""
@@ -121,27 +187,43 @@ class PolicyEnforcer:
         return False
 
     def is_app_blocked(self, exe_name: str, exe_sha256: str | None = None) -> tuple[bool, str]:
-        """Kiểm tra ứng dụng có bị chặn theo SHA-256 hoặc tên tiến trình không."""
-        if not self._policy:
+        """Kiểm tra ứng dụng có bị chặn theo SHA-256 hoặc tên tiến trình không.
+
+        Thứ tự ưu tiên (chống lách bằng cách đổi tên exe bị chặn SHA-256 sang tên app được phép):
+        1. allowed_apps khớp chính xác SHA-256 -> luôn cho phép.
+        2. blocked_apps khớp chính xác SHA-256 -> luôn chặn (dù đã đổi tên sang tên app trong allowed_apps).
+        3. allowed_apps khớp theo tên (khi mục allow không có SHA-256) -> cho phép.
+        4. blocked_apps khớp theo tên -> chặn.
+        """
+        pol = self.current_policy
+        if not pol:
             return False, ""
 
         norm_name = exe_name.strip().lower()
         norm_hash = (exe_sha256 or "").strip().lower()
+        allowed_apps = pol.get("allowed_apps", [])
+        blocked_apps = pol.get("blocked_apps", [])
 
-        for entry in self._policy.get("allowed_apps", []):
+        if norm_hash:
+            for entry in allowed_apps:
+                entry_hash = str(entry.get("sha256", "")).strip().lower()
+                if entry_hash and entry_hash == norm_hash:
+                    return False, ""
+
+            for entry in blocked_apps:
+                entry_hash = str(entry.get("sha256", "")).strip().lower()
+                entry_name = str(entry.get("name", "")).strip().lower()
+                if entry_hash and entry_hash == norm_hash:
+                    return True, f"Ứng dụng bị chặn theo mã SHA-256 ({entry_name or norm_name})"
+
+        for entry in allowed_apps:
             entry_hash = str(entry.get("sha256", "")).strip().lower()
             entry_name = str(entry.get("name", "")).strip().lower()
-            if entry_hash and norm_hash and entry_hash == norm_hash:
-                return False, ""
             if not entry_hash and entry_name and entry_name == norm_name:
                 return False, ""
 
-        for entry in self._policy.get("blocked_apps", []):
-            entry_hash = str(entry.get("sha256", "")).strip().lower()
+        for entry in blocked_apps:
             entry_name = str(entry.get("name", "")).strip().lower()
-
-            if entry_hash and norm_hash and entry_hash == norm_hash:
-                return True, f"Ứng dụng bị chặn theo mã SHA-256 ({entry_name or norm_name})"
             if entry_name and entry_name == norm_name:
                 return True, f"Ứng dụng bị chặn theo tên ({entry_name})"
 
@@ -149,26 +231,31 @@ class PolicyEnforcer:
 
     def is_within_schedule(self, now_local: datetime) -> bool:
         """Kiểm tra thời điểm hiện tại có nằm trong khung giờ cho phép (ma trận 7x48)."""
-        if not self._policy:
+        pol = self.current_policy
+        if not pol:
             return True
-        matrix = self._policy.get("schedule_matrix_7x48")
-        if not matrix or len(matrix) != 7:
+        matrix = pol.get("schedule_matrix_7x48")
+        if not isinstance(matrix, list) or len(matrix) != 7:
             return True
 
         day_idx = now_local.weekday()  # 0 = Thứ 2 ... 6 = Chủ nhật
         slot_idx = now_local.hour * 2 + (now_local.minute // 30)
         day_row = matrix[day_idx]
-        if len(day_row) != 48:
+        if not isinstance(day_row, list) or len(day_row) != 48:
             return True
         return bool(day_row[slot_idx])
 
     def get_daily_quota_minutes(self, now_local: datetime) -> int:
         """Trả về hạn mức phút/ngày theo ngày thường (T2–T6) hoặc cuối tuần (T7–CN)."""
-        if not self._policy:
+        pol = self.current_policy
+        if not pol:
             return 120
-        if now_local.weekday() >= 5:
-            return int(self._policy.get("daily_quota_weekend_min", 120))
-        return int(self._policy.get("daily_quota_weekday_min", 90))
+        try:
+            if now_local.weekday() >= 5:
+                return max(0, int(pol.get("daily_quota_weekend_min", 120)))
+            return max(0, int(pol.get("daily_quota_weekday_min", 90)))
+        except (TypeError, ValueError):
+            return 90
 
     def get_app_group_budgets(self) -> list[dict[str, Any]]:
         """Trả về cấu hình ngân sách theo nhóm ứng dụng (F1 NÊN CÓ)."""
@@ -250,16 +337,17 @@ class PolicyEnforcer:
             return 0
 
     def _parsed_url_path_rules(self) -> list[tuple[str, str]]:
-        if not self._policy:
+        pol = self.current_policy
+        if not pol:
             return []
         rules: list[tuple[str, str]] = []
-        for raw in self._policy.get("blocked_url_paths", []):
+        for raw in pol.get("blocked_url_paths", []):
             text = str(raw).strip().lower()
             if "/" not in text:
                 continue
             host_part, path_part = text.split("/", 1)
             host = _normalize_domain(host_part)
-            path = "/" + path_part.split("?", 1)[0].split("#", 1)[0].strip("/")
+            path = _canonical_url_path("/" + path_part)
             if host and path != "/":
                 rules.append((host, path))
         return rules
@@ -269,9 +357,10 @@ class PolicyEnforcer:
         norm_host = _normalize_domain(host)
         if not norm_host or self.is_domain_whitelisted(norm_host):
             return False
-        if not self._policy:
+        pol = self.current_policy
+        if not pol:
             return False
-        allowed_domains = self._policy.get("allowed_domains", [])
+        allowed_domains = pol.get("allowed_domains", [])
         if any(_domain_matches(norm_host, a) for a in allowed_domains):
             return False
         return any(_domain_matches(norm_host, rule_host) for rule_host, _ in self._parsed_url_path_rules())
@@ -281,15 +370,13 @@ class PolicyEnforcer:
         norm_host = _normalize_domain(host)
         if not norm_host or self.is_domain_whitelisted(norm_host):
             return False
-        if not self._policy:
+        pol = self.current_policy
+        if not pol:
             return False
-        allowed_domains = self._policy.get("allowed_domains", [])
+        allowed_domains = pol.get("allowed_domains", [])
         if any(_domain_matches(norm_host, a) for a in allowed_domains):
             return False
-        clean_path = (path or "/").split("?", 1)[0].split("#", 1)[0].strip().lower()
-        if not clean_path.startswith("/"):
-            clean_path = "/" + clean_path
-        clean_path = clean_path.rstrip("/") or "/"
+        clean_path = _canonical_url_path(path)
         for rule_host, rule_path in self._parsed_url_path_rules():
             if not _domain_matches(norm_host, rule_host):
                 continue

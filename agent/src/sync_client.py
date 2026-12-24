@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 import hashlib
 import hmac
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -14,6 +15,7 @@ import socket
 import ssl
 import threading
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import websockets
@@ -32,14 +34,42 @@ def verify_cert_sha256_pin(cert_der_bytes: bytes, expected_sha256_hex: str) -> b
     return hmac.compare_digest(actual, expected_sha256_hex.strip().lower())
 
 
-def build_tls_context(ca_cert_path: str | Path | None = None) -> ssl.SSLContext:
-    """Tạo SSLContext bắt buộc TLS 1.2+ (tuyệt đối không tắt verify)."""
-    ctx = ssl.create_default_context(
-        cafile=str(ca_cert_path) if ca_cert_path else None
-    )
+class _PinnedSSLContext(ssl.SSLContext):
+    """SSLContext kiểm tra SHA-256 certificate pin NGAY TRONG TLS handshake (trước khi gửi HTTP/WS bytes)."""
+
+    _pinned_sha256: str | None = None
+
+    def set_pinned_sha256(self, expected_sha256_hex: str | None) -> None:
+        cleaned = (expected_sha256_hex or "").strip().lower()
+        self._pinned_sha256 = cleaned or None
+
+    def wrap_socket(self, sock: socket.socket, *args: Any, **kwargs: Any) -> ssl.SSLSocket:
+        wrapped = super().wrap_socket(sock, *args, **kwargs)
+        if self._pinned_sha256:
+            der_cert = _extract_der_cert(wrapped)
+            if not der_cert or not verify_cert_sha256_pin(der_cert, self._pinned_sha256):
+                try:
+                    wrapped.close()
+                except OSError:
+                    pass
+                raise ssl.SSLCertVerificationError("Certificate pinning mismatch!")
+        return wrapped
+
+
+def build_tls_context(
+    ca_cert_path: str | Path | None = None,
+    pinned_server_sha256: str | None = None,
+) -> ssl.SSLContext:
+    """Tạo SSLContext bắt buộc TLS 1.2+ kèm tùy chọn certificate pinning ngay khi handshake."""
+    ctx = _PinnedSSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED
+    if ca_cert_path:
+        ctx.load_verify_locations(cafile=str(ca_cert_path))
+    else:
+        ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    ctx.set_pinned_sha256(pinned_server_sha256)
     return ctx
 
 
@@ -49,6 +79,17 @@ def _extract_der_cert(ssl_obj: Any) -> bytes | None:
         return ssl_obj.getpeercert(True)
     except TypeError:
         return ssl_obj.getpeercert(binary_form=True)
+
+
+def _unwrap_ssl_pin_error(exc: Exception) -> ssl.SSLCertVerificationError | None:
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return cur
+        cur = cur.__cause__ or cur.__context__
+    return None
 
 
 class SyncClient:
@@ -74,12 +115,11 @@ class SyncClient:
             self._client = http_client
             self._owns_client = False
         else:
-            verify: ssl.SSLContext | bool = (
-                build_tls_context(self._ca_cert_path) if self._ca_cert_path else True
-            )
+            tls_ctx = build_tls_context(self._ca_cert_path, pinned_server_sha256=self._pinned_sha256)
             self._client = httpx.Client(
                 base_url=self._base_url,
-                verify=verify,
+                verify=tls_ctx,
+                trust_env=False,  # Không để proxy hệ thống (127.0.0.1:8888) chặn/chuyển hướng traffic về Server
                 timeout=10.0,
                 event_hooks={"response": [self._verify_response_pin]},
             )
@@ -90,7 +130,7 @@ class SyncClient:
         return {"Authorization": f"Bearer {token}"} if token else {}
 
     def _verify_response_pin(self, resp: httpx.Response) -> None:
-        """Nếu có cấu hình pin SHA-256 và socket thực, kiểm tra chứng chỉ peer."""
+        """Lớp bảo vệ dự phòng kiểm tra pin SHA-256 trên response thực."""
         if not self._pinned_sha256:
             return
         stream = resp.extensions.get("network_stream")
@@ -114,14 +154,29 @@ class SyncClient:
             if not der_cert or not verify_cert_sha256_pin(der_cert, self._pinned_sha256):
                 raise ssl.SSLCertVerificationError("WebSocket certificate pinning mismatch!")
 
-    def refresh_tokens(self) -> bool:
+    def _send_raw(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            resp = self._client.request(method, path, **kwargs)
+        except httpx.ConnectError as exc:
+            ssl_err = _unwrap_ssl_pin_error(exc)
+            if ssl_err is not None:
+                raise ssl_err from exc
+            raise
+        if not self._owns_client:
+            self._verify_response_pin(resp)
+        return resp
+
+    def refresh_tokens(self, failed_access_token: str | None = None) -> bool:
         """Xoay vòng cặp access/refresh token qua POST /enroll/refresh khi access_token hết hạn."""
         with self._refresh_lock:
+            current_access = self._store.get_state("access_token")
+            if failed_access_token and current_access and current_access != failed_access_token:
+                # Luồng song song khác đã làm mới token thành công rồi -> không xoay vòng lần 2
+                return True
             refresh_tok = self._store.get_state("refresh_token")
             if not refresh_tok:
                 return False
-            resp = self._client.post("/enroll/refresh", json={"refresh_token": refresh_tok})
-            self._verify_response_pin(resp)
+            resp = self._send_raw("POST", "/enroll/refresh", json={"refresh_token": refresh_tok})
             if resp.status_code != 200:
                 return False
             data = resp.json()
@@ -136,16 +191,15 @@ class SyncClient:
         return self.refresh_tokens()
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        used_token = self._store.get_state("access_token")
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.update(self._auth_headers())
-        resp = self._client.request(method, path, headers=headers, **kwargs)
-        self._verify_response_pin(resp)
+        resp = self._send_raw(method, path, headers=headers, **kwargs)
         if resp.status_code == 401 and self._store.get_state("refresh_token"):
-            if self.refresh_tokens():
+            if self.refresh_tokens(failed_access_token=used_token):
                 retry_headers = dict(headers)
                 retry_headers.update(self._auth_headers())
-                resp = self._client.request(method, path, headers=retry_headers, **kwargs)
-                self._verify_response_pin(resp)
+                resp = self._send_raw(method, path, headers=retry_headers, **kwargs)
         resp.raise_for_status()
         return resp
 
@@ -155,7 +209,7 @@ class SyncClient:
         device_fingerprint: str,
         device_name: str | None = None,
     ) -> dict[str, Any]:
-        """Ghép đôi thiết bị bằng mã 8 ký tự và lưu token cục bộ."""
+        """Ghép đôi thiết bị bằng mã 8 ký tự, xóa cache trẻ cũ và lưu token + khóa HMAC cục bộ."""
         payload: dict[str, Any] = {
             "code": enroll_code.strip().upper(),
             "device_fingerprint": device_fingerprint,
@@ -163,23 +217,32 @@ class SyncClient:
         if device_name or socket.gethostname():
             payload["device_name"] = (device_name or socket.gethostname())[:80]
 
-        resp = self._client.post("/enroll", json=payload)
-        self._verify_response_pin(resp)
+        resp = self._send_raw("POST", "/enroll", json=payload)
         resp.raise_for_status()
         data = resp.json()
+
+        # Xóa sạch cache chính sách, sự kiện và bộ đếm của trẻ cũ (tránh dính cache khi ghép đôi trẻ mới)
+        self._store.clear_for_reenroll()
+        self._enforcer.clear_policy()
 
         self._store.set_state("device_id", str(data["device_id"]))
         if "child_id" in data:
             self._store.set_state("child_id", str(data["child_id"]))
+        if data.get("child_name"):
+            self._store.set_state("child_name", str(data["child_name"]))
         if "policy_id" in data:
             self._store.set_state("policy_id", str(data["policy_id"]))
+        if data.get("hmac_secret"):
+            secret_str = str(data["hmac_secret"])
+            self._store.set_state("hmac_secret", secret_str)
+            self._enforcer.set_hmac_secret(secret_str)
         self._store.set_state("access_token", str(data["access_token"]))
         self._store.set_state("refresh_token", str(data["refresh_token"]))
         self._store.set_state("device_fingerprint", device_fingerprint)
         self._store.set_state("last_sync_utc", str(datetime.now(timezone.utc).timestamp()))
 
         latest_ver = int(data.get("latest_policy_version", 0))
-        if latest_ver > self._store.get_policy_version():
+        if latest_ver > 0:
             self.fetch_policy()
         return data
 
@@ -276,33 +339,32 @@ class SyncClient:
 
     def submit_device_reward(self, task_id: str, note: str = "") -> dict[str, Any]:
         """Báo phụ huynh rằng trẻ đã hoàn thành nhiệm vụ thưởng giờ (F1 CÓ THÌ TỐT)."""
-        resp = self._request("POST", f"/device/rewards/{task_id}/submit", json={"note": note[:300]})
+        safe_id = quote(str(task_id).strip(), safe="")
+        resp = self._request("POST", f"/device/rewards/{safe_id}/submit", json={"note": note[:300]})
         return resp.json()
 
-    def request_lawful_uninstall(self, parent_password: str, reason: str = "") -> dict[str, Any]:
-        """Xác thực mật khẩu phụ huynh với Server trước khi gỡ cài đặt hợp pháp (F4)."""
-        headers = self._auth_headers()
-        resp = self._client.post(
-            "/device/uninstall",
-            json={"parent_password": parent_password, "reason": reason[:200]},
-            headers=headers,
-        )
-        self._verify_response_pin(resp)
-        if resp.status_code == 401 and self._store.get_state("refresh_token") and self.refresh_tokens():
-            resp = self._client.post(
-                "/device/uninstall",
-                json={"parent_password": parent_password, "reason": reason[:200]},
-                headers=self._auth_headers(),
-            )
-            self._verify_response_pin(resp)
-        if resp.status_code == 403:
-            detail = resp.json().get("detail", "Mật khẩu phụ huynh không đúng.")
-            return {"ok": False, "error": str(detail)}
+    def request_lawful_uninstall(
+        self, parent_password: str, reason: str = "", totp_code: str = ""
+    ) -> dict[str, Any]:
+        """Xác thực mật khẩu phụ huynh (và TOTP nếu bật) với Server trước khi gỡ cài đặt hợp pháp (F4)."""
+        body: dict[str, Any] = {"parent_password": parent_password, "reason": reason[:200]}
+        if totp_code:
+            body["totp_code"] = totp_code.strip()
+        used_token = self._store.get_state("access_token")
+        resp = self._send_raw("POST", "/device/uninstall", json=body, headers=self._auth_headers())
+        if resp.status_code == 401 and self._store.get_state("refresh_token") and self.refresh_tokens(failed_access_token=used_token):
+            resp = self._send_raw("POST", "/device/uninstall", json=body, headers=self._auth_headers())
+        if resp.status_code in (403, 423, 429):
+            try:
+                detail = resp.json().get("detail", "Mật khẩu phụ huynh không đúng.")
+            except ValueError:
+                detail = resp.text.strip() or "Mật khẩu phụ huynh không đúng."
+            return {"ok": False, "error": str(detail), "status_code": resp.status_code}
         resp.raise_for_status()
         return resp.json()
 
-    def is_offline_grace_expired(self) -> tuple[bool, str]:
-        """Kiểm tra đã quá hạn offline_grace_days chưa và trả về chế độ fallback."""
+    def is_offline_grace_expired(self, now_utc_ts: float | None = None) -> tuple[bool, str]:
+        """Kiểm tra đã quá hạn offline_grace_days chưa (dùng UTC đã hiệu chỉnh chống lùi đồng hồ)."""
         policy = self._enforcer.current_policy or {}
         grace_days = int(policy.get("offline_grace_days", 3))
         fallback = str(policy.get("offline_fallback", "fail-open"))
@@ -310,7 +372,8 @@ class SyncClient:
         last_sync_raw = self._store.get_state("last_sync_utc")
         if not last_sync_raw:
             return False, fallback
-        elapsed_days = (datetime.now(timezone.utc).timestamp() - float(last_sync_raw)) / 86400.0
+        ref_ts = now_utc_ts if now_utc_ts is not None else datetime.now(timezone.utc).timestamp()
+        elapsed_days = (ref_ts - float(last_sync_raw)) / 86400.0
         return elapsed_days > grace_days, fallback
 
     async def listen_commands_ws(
@@ -320,10 +383,17 @@ class SyncClient:
     ) -> None:
         """Kết nối WebSocket /commands nhận lệnh khẩn (< 5s)."""
         ws_url = self._base_url.replace("https://", "wss://").replace("http://", "ws://") + "/commands"
-        ssl_ctx = build_tls_context(self._ca_cert_path) if ws_url.startswith("wss://") else None
+        ssl_ctx = build_tls_context(self._ca_cert_path, pinned_server_sha256=self._pinned_sha256) if ws_url.startswith("wss://") else None
+        ws_extra_kwargs: dict[str, Any] = {}
+        try:
+            if "proxy" in inspect.signature(websockets.connect).parameters:
+                ws_extra_kwargs["proxy"] = None
+        except (TypeError, ValueError):
+            pass
 
         while not stop_event.is_set():
-            if not self._store.get_state("access_token"):
+            used_token = self._store.get_state("access_token")
+            if not used_token:
                 await asyncio.sleep(1.0)
                 continue
             try:
@@ -333,6 +403,7 @@ class SyncClient:
                     ssl=ssl_ctx,
                     ping_interval=20,
                     ping_timeout=10,
+                    **ws_extra_kwargs,
                 ) as ws:
                     self._verify_ws_pin(ws)
                     while not stop_event.is_set():
@@ -347,11 +418,19 @@ class SyncClient:
             except websockets.exceptions.ConnectionClosedError as exc:
                 if getattr(exc, "code", None) == 4401:
                     try:
-                        self.refresh_tokens()
+                        self.refresh_tokens(failed_access_token=used_token)
                     except Exception:
                         pass
                 await asyncio.sleep(2.0)
             except Exception as exc:
+                # Dự phòng khi proxy/server từ chối handshake HTTP 401/403 trước upgrade WS
+                resp_obj = getattr(exc, "response", None)
+                status_code = getattr(resp_obj, "status_code", getattr(exc, "status_code", None))
+                if status_code in (401, 403):
+                    try:
+                        self.refresh_tokens(failed_access_token=used_token)
+                    except Exception:
+                        pass
                 logger.debug("WebSocket /commands tạm gián đoạn: %s", exc)
                 await asyncio.sleep(2.0)
 

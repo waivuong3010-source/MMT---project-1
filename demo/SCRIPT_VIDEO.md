@@ -12,8 +12,8 @@
 | **01:30 – 02:30** | 3. Chặn App theo SHA-256 & NT4 | Chạy ứng dụng game mẫu -> bị chặn + hiện cửa sổ giải thích lý do (`policy_id`, người đặt luật). Đổi tên file `.exe` sang tên khác (ví dụ `baitap.exe`) -> chạy lại -> **vẫn bị chặn nhờ SHA-256**. |
 | **02:30 – 03:30** | 4. Lọc DNS, SafeSearch & NT6 | Truy cập 1 tên miền mô phỏng trong nhóm bị chặn -> bị chặn kèm giải thích. Kiểm tra SafeSearch (`forcesafesearch`). Truy cập trang giáo dục / `111.gov.vn` -> **luôn mở (NT6)**. |
 | **03:30 – 04:30** | 5. Cảnh báo 10/5/1p, Ân hạn 60s & NT3 | Mô phỏng sắp hết giờ: quay thông báo còn **10, 5, 1 phút** và khoảng **ân hạn 60 giây**. Trẻ bấm **"Xin thêm giờ"** và **"Em nghĩ trang này bị chặn nhầm"**. Phụ huynh mở Dashboard mobile duyệt đồng ý -> trẻ nhận phản hồi & được cộng thêm giờ. |
-| **04:30 – 05:30** | 6. Minh bạch NT5, Lệnh khẩn & Xóa dữ liệu | Mở màn hình **"Hôm nay em đã dùng gì?"** (trên Tray UI hoặc `child-view`) đối chiếu với Dashboard Phụ huynh + xem **Audit Log**. Bấm lệnh khẩn **Khóa ngay (`< 5s`)** / **Mở khóa**. Cuối cùng demo nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa sạch cả Server và Agent cache. |
-| **05:30 – 06:00** | 7. Kết quả Test & Kết thúc | Hiển thị màn hình chạy `pytest tests/ -v` (24/24 PASS) và tổng kết. |
+| **04:30 – 05:30** | 6. Minh bạch NT5, Lệnh khẩn & Xóa dữ liệu | Mở màn hình **"Hôm nay em đã dùng gì?"** (trên Tray UI hoặc `child-view`) đối chiếu với Dashboard Phụ huynh + xem **Audit Log**. Bấm lệnh khẩn **Khóa ngay (`< 5s`)** / **Mở khóa**. Cuối cùng demo nút **"Xóa toàn bộ dữ liệu của con tôi"** xóa sạch lịch sử/cache trên cả Server và Agent (vẫn giữ nguyên ghép đôi thiết bị). |
+| **05:30 – 06:00** | 7. Kết quả Test & Kết thúc | Hiển thị màn hình chạy `pytest tests/ -v` (157/157 PASS) và tổng kết. |
 
 ## Kiểm tra trước khi xuất `demo/video.mp4`
 - [ ] Thời lượng nằm trong khoảng **5–7 phút**.

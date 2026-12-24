@@ -85,30 +85,30 @@
 ## Phần 3 — Thành viên 3: Tray UI, Dashboard Phụ huynh & QA/Demo
 
 ### Tray UI cho Trẻ (`agent/src/tray_ui.py`)
-- [ ] Giao diện khay hệ thống chạy ở quyền user, luôn hiển thị icon khi agent chạy và hiện thông báo khi khởi động (NT1).
-- [ ] Kết nối IPC với Agent Service để đồng bộ trạng thái thời gian còn lại và gửi heartbeat xác nhận icon đang hiển thị.
-- [ ] Hiển thị cảnh báo khi còn **10, 5, 1 phút** và thông báo khoảng ân hạn 60 giây để trẻ lưu bài.
-- [ ] Cửa sổ giải thích rõ lý do & người đặt luật khi bị chặn ứng dụng hoặc trang web (NT4 — không im lặng hay giả lỗi mạng).
-- [ ] Nút **"Xin thêm giờ"** và **"Em nghĩ trang này bị chặn nhầm"** gửi yêu cầu lên Server và hiển thị phản hồi từ phụ huynh (NT3).
-- [ ] Màn hình **"Ứng dụng này ghi nhận gì về em"** (ngôn ngữ cấp 1 - NT1) và **"Hôm nay em đã dùng gì"** (cùng bộ dữ liệu với phụ huynh + nhật ký thay đổi luật - NT5).
-- [ ] *(NÊN CÓ)* Luồng gỡ cài đặt hợp pháp: nhập mật khẩu phụ huynh trên máy trẻ và ghi sự kiện gỡ.
+- [x] Giao diện khay hệ thống chạy ở quyền user, luôn hiển thị icon khi agent chạy và hiện thông báo khi khởi động (NT1).
+- [x] Kết nối IPC với Agent Service để đồng bộ trạng thái thời gian còn lại và gửi heartbeat xác nhận icon đang hiển thị.
+- [x] Hiển thị cảnh báo khi còn **10, 5, 1 phút** và thông báo khoảng ân hạn 60 giây để trẻ lưu bài.
+- [x] Cửa sổ giải thích rõ lý do & người đặt luật khi bị chặn ứng dụng hoặc trang web (NT4 — không im lặng hay giả lỗi mạng).
+- [x] Nút **"Xin thêm giờ"** và **"Em nghĩ trang này bị chặn nhầm"** gửi yêu cầu lên Server và hiển thị phản hồi từ phụ huynh (NT3).
+- [x] Màn hình **"Ứng dụng này ghi nhận gì về em"** (ngôn ngữ cấp 1 - NT1) và **"Hôm nay em đã dùng gì"** (cùng bộ dữ liệu với phụ huynh + nhật ký thay đổi luật - NT5).
+- [x] *(NÊN CÓ)* Luồng gỡ cài đặt hợp pháp: nhập mật khẩu phụ huynh trên máy trẻ và ghi sự kiện gỡ.
 
 ### Dashboard Phụ huynh & Màn hình Trẻ (`/dashboard`)
-- [ ] Thiết kế giao diện dùng **Jinja2 + HTMX** (hoặc React nhẹ), đảm bảo hiển thị tốt trên **trình duyệt điện thoại** (responsive).
-- [ ] Trang đăng nhập/đăng xuất (gửi kèm CSRF token) và phân biệt chế độ `parent` / `child-view`.
-- [ ] Quản lý `1 phụ huynh : n trẻ : m thiết bị`, tạo mã ghép đôi 8 ký tự (hạn 10 phút) và thu hồi thiết bị.
-- [ ] Trang cấu hình chính sách: hạn mức ngày thường/cuối tuần, ma trận lịch tuần `7×48` (30 phút/ô), danh sách ứng dụng (SHA-256) & 6 nhóm tên miền, nút lệnh khẩn (khóa ngay, mở khóa, +15 phút).
-- [ ] Trang duyệt yêu cầu của trẻ (*Xin thêm giờ*, *Chặn nhầm*).
-- [ ] Trang báo cáo: biểu đồ thời lượng ngày/tuần, top 10 ứng dụng, top 10 tên miền, số lần bị chặn, xem Audit Log, nút **"Xóa toàn bộ dữ liệu của con tôi"**.
-- [ ] *(NÊN CÓ)* Tính năng xuất báo cáo tuần ra PDF hoặc CSV.
+- [x] Thiết kế giao diện dùng **Jinja2 + Vanilla JS** (không phụ thuộc CDN ngoài), đảm bảo hiển thị tốt trên **trình duyệt điện thoại** (responsive).
+- [x] Trang đăng nhập/đăng xuất (gửi kèm CSRF token) và phân biệt chế độ `parent` / `child-view`.
+- [x] Quản lý `1 phụ huynh : n trẻ : m thiết bị`, tạo mã ghép đôi 8 ký tự (hạn 10 phút) và thu hồi thiết bị.
+- [x] Trang cấu hình chính sách: hạn mức ngày thường/cuối tuần, ma trận lịch tuần `7×48` (30 phút/ô), danh sách ứng dụng (SHA-256) & 6 nhóm tên miền, nút lệnh khẩn (khóa ngay, mở khóa, +15 phút).
+- [x] Trang duyệt yêu cầu của trẻ (*Xin thêm giờ*, *Chặn nhầm*).
+- [x] Trang báo cáo: biểu đồ thời lượng ngày/tuần, top 10 ứng dụng, top 10 tên miền, số lần bị chặn, xem Audit Log, nút **"Xóa toàn bộ dữ liệu của con tôi"**.
+- [x] *(NÊN CÓ)* Tính năng xuất báo cáo tuần ra PDF hoặc CSV.
 
 ### Kiểm thử Tự động, Máy sạch & Video Demo
-- [ ] Viết bộ kiểm thử trong `tests/unit/` (**tối thiểu 15 unit test**): đếm giờ/idle, monotonic clock, HMAC policy, SHA-256 app check, lọc DNS & subdomain, whitelist NT6, SafeSearch, phân quyền chống IDOR, v.v.
-- [ ] Viết bộ kiểm thử trong `tests/integration/` (**tối thiểu 5 kịch bản tích hợp**): Enrollment, Heartbeat + Policy sync `< 60s`, WebSocket lệnh khẩn `< 5s`, Offline cache + idempotency sync, Xóa dữ liệu toàn phần trên cả Server và Agent.
+- [x] Viết bộ kiểm thử trong `tests/unit/` (**tối thiểu 15 unit test**): đếm giờ/idle, monotonic clock, HMAC policy, SHA-256 app check, lọc DNS & subdomain, whitelist NT6, SafeSearch, phân quyền chống IDOR, v.v.
+- [x] Viết bộ kiểm thử trong `tests/integration/` (**tối thiểu 5 kịch bản tích hợp**): Enrollment, Heartbeat + Policy sync `< 60s`, WebSocket lệnh khẩn `< 5s`, Offline cache + idempotency sync, Xóa dữ liệu toàn phần trên cả Server và Agent.
 - [ ] Chạy toàn bộ test và lưu ảnh chụp kết quả vào `tests/screenshots/`.
 - [ ] Kiểm thử cài đặt theo đúng [README.md](../README.md) và [README_SERVICE.md](../agent/README_SERVICE.md) trên **máy ảo Windows 10/11 sạch** (đo thời gian thực tế đảm bảo **≤ 15 phút**, kiểm tra chạy bằng tài khoản trẻ không có quyền `Administrators`).
 - [ ] Quay và dựng `/demo/video.mp4` (**5–7 phút**, có phụ đề hoặc thuyết minh tiếng Việt, thể hiện đủ cảnh báo 10/5/1p, chặn app đổi tên, SafeSearch, nút xin thêm giờ, dashboard mobile).
-- [ ] Viết phần UI/Dashboard & Kiểm thử bằng LaTeX trong `docs/latex/main_report/main.tex`.
+- [x] Viết phần UI/Dashboard & Kiểm thử bằng LaTeX trong `docs/latex/main_report/main.tex`.
 
 ---
 

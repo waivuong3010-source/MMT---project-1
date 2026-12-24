@@ -217,6 +217,20 @@ class TestTrayUI(unittest.TestCase):
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1].subject, "game_demo.exe")
 
+    def test_11_child_app_view_model_states(self) -> None:
+        from agent.src.child_app import COLORS, ChildAppViewModel
+
+        normal = ChildAppViewModel.from_status(AgentStatus(used_minutes=30, quota_minutes=90, remaining_minutes=60))
+        self.assertEqual(normal.progress_color, COLORS["mint"])
+        self.assertIn("60 phút", normal.remaining_text)
+
+        warn10 = ChildAppViewModel.from_status(AgentStatus(used_minutes=80, quota_minutes=90, remaining_minutes=10))
+        self.assertEqual(warn10.progress_color, COLORS["amber"])
+
+        locked = ChildAppViewModel.from_status(AgentStatus(used_minutes=90, quota_minutes=90, remaining_minutes=0, is_locked=True))
+        self.assertEqual(locked.progress_color, COLORS["danger"])
+        self.assertIn("tạm khóa", locked.remaining_text)
+
 
 if __name__ == "__main__":
     unittest.main()

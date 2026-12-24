@@ -106,4 +106,19 @@
     <button type="submit" class="btn btn-danger">Xóa toàn bộ dữ liệu của con tôi</button>
   </form>
 </section>
+
+{% if role == 'admin' %}
+<section class="card" style="margin-top: 1rem; border-color: #bfdbfe; background: #f8fbff;">
+  <div class="card-header">
+    <h3>Quản trị Hệ thống (Admin — Lưu trữ 90 ngày)</h3>
+  </div>
+  <p class="muted" style="margin-top:0;">
+    Chạy ngay tác vụ dọn dẹp các sự kiện, phiên đăng nhập và mã ghép đôi đã quá hạn lưu trữ theo chính sách 90 ngày (F3).
+  </p>
+  <form method="post" action="/dashboard/admin/purge">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <button type="submit" class="btn btn-primary btn-sm">Chạy dọn dữ liệu quá hạn ngay</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

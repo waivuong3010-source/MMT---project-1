@@ -40,6 +40,7 @@ from app.services import (
     get_or_create_policy,
     notify_policy_sync,
     publish_policy,
+    purge_expired,
     serialize_audit,
     serialize_device,
     serialize_reward_task,
@@ -575,6 +576,17 @@ async def web_totp_disable(request: Request, auth: AuthContext = Depends(require
         db.rollback()
         return _redirect("/dashboard/security", f"Không tắt được 2FA: {exc.detail}", "danger")
     return _redirect("/dashboard/security", "Đã tắt xác thực 2 yếu tố (TOTP).", "info")
+
+
+@router.post("/dashboard/admin/purge")
+async def web_admin_purge(request: Request, auth: AuthContext = Depends(require_csrf),
+                          db: Session = Depends(get_db)):
+    if auth.role != "admin":
+        return _redirect("/dashboard/reports", "Chỉ tài khoản Quản trị (admin) được chạy tác vụ này.", "danger")
+    counts = purge_expired(db)
+    audit(db, request=request, actor=auth.user, action="retention_purge_manual", new_value=counts)
+    db.commit()
+    return _redirect("/dashboard/reports", f"Đã dọn dữ liệu quá hạn 90 ngày: {counts}.", "success")
 
 
 @router.get("/healthz")

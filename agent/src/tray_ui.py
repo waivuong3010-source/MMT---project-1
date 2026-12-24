@@ -268,6 +268,10 @@ class BaseIPCClient(abc.ABC):
         """Báo hoàn thành nhiệm vụ thưởng giờ (F1 CÓ THÌ TỐT)."""
         return {"ok": False, "error": "Chưa hỗ trợ trên kênh IPC này."}
 
+    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
+        """Ghép đôi thiết bị trực tiếp từ UI bằng mã 8 ký tự (không cần terminal)."""
+        return {"ok": False, "error": "Chưa hỗ trợ trên kênh IPC này."}
+
 
 class LocalHttpIPCClient(BaseIPCClient):
     """Kênh IPC cục bộ qua http://127.0.0.1:52111 kèm X-OGK-Token (khớp agent/src/service.py)."""
@@ -379,6 +383,16 @@ class LocalHttpIPCClient(BaseIPCClient):
             "POST",
             "/ipc/rewards/submit",
             {"task_id": task_id.strip(), "note": note.strip()},
+        )
+
+    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
+        return self._request(
+            "POST",
+            "/ipc/enroll",
+            {
+                "code": code.strip().upper(),
+                "server_url": server_url.strip(),
+            },
         )
 
 
@@ -509,6 +523,13 @@ class MockIPCClient(BaseIPCClient):
         }
         self.submitted_requests.append(req)
         return {"ok": True, "task": req}
+
+    def enroll_device(self, code: str, server_url: str = "") -> Dict[str, Any]:
+        cleaned = code.strip().upper()
+        if len(cleaned) != 8:
+            return {"ok": False, "error": "Mã ghép đôi phải gồm đúng 8 ký tự."}
+        self.status.device_id = f"dev_{cleaned[:4].lower()}"
+        return {"ok": True, "device_id": self.status.device_id, "child_id": "child_demo"}
 
 
 def create_tray_icon_image(size: int = 64) -> Any:
@@ -961,7 +982,19 @@ class OGKTrayApp:
                 return f"Ba/Mẹ đang tạm nghỉ kiểm soát (đến {self.last_status.parent_pause_until or '2h'})"
             return f"Còn lại hôm nay: {self.last_status.remaining_minutes}/{self.last_status.quota_minutes} phút"
 
+        def open_main_app(icon: Any, item: Any) -> None:
+            def _launch() -> None:
+                try:
+                    from src.child_app import OGKChildDesktopApp
+                except ImportError:
+                    from agent.src.child_app import OGKChildDesktopApp
+
+                OGKChildDesktopApp(ipc_client=self.ipc).run()
+
+            threading.Thread(target=_launch, daemon=True).start()
+
         menu = Menu(
+            MenuItem("Mở ứng dụng OGK (Màn hình chính)", open_main_app, default=True),
             MenuItem(status_label, None, enabled=False),
             Menu.SEPARATOR,
             MenuItem("Hôm nay em đã dùng gì? (NT5)", lambda icon, item: threading.Thread(target=self.open_today_usage_window, daemon=True).start()),

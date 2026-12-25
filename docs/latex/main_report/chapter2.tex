@@ -8,14 +8,14 @@ Hệ thống OGK được thiết kế theo mô hình phân tán gồm ba khối
 {\linespread{1.08}\selectfont
 \resizebox{0.98\textwidth}{!}{%
 \begin{tikzpicture}[
-    blk/.style={rectangle, rounded corners=3pt, draw=central_blue, thick, fill=docs_lightgray, text width=4.8cm, minimum height=1.25cm, inner sep=6pt, align=center, font=\scriptsize},
-    srv/.style={rectangle, rounded corners=3pt, draw=docs_darkblue, thick, fill=blue!6, text width=4.8cm, minimum height=1.25cm, inner sep=6pt, align=center, font=\scriptsize},
-    ui/.style={rectangle, rounded corners=3pt, draw=success_green, thick, fill=success_green!8, text width=4.8cm, minimum height=1.2cm, inner sep=6pt, align=center, font=\scriptsize},
+    blk/.style={rectangle, rounded corners=3pt, draw=central_blue, thick, fill=docs_lightgray, text width=5.3cm, minimum height=1.35cm, inner sep=6pt, align=center, font=\scriptsize},
+    srv/.style={rectangle, rounded corners=3pt, draw=docs_darkblue, thick, fill=blue!6, text width=5.3cm, minimum height=1.35cm, inner sep=6pt, align=center, font=\scriptsize},
+    ui/.style={rectangle, rounded corners=3pt, draw=success_green, thick, fill=success_green!8, text width=5.3cm, minimum height=1.25cm, inner sep=6pt, align=center, font=\scriptsize},
     arr/.style={<->, >=stealth, thick}
 ]
-\node[blk] (agent_svc) at (0, 0) {\textbf{OGK-Agent Service (\texttt{LocalSystem})}\\DNS Proxy (\texttt{127.0.0.1:53}) $\cdot$ App SHA-256\\Screen-time Monotonic $\cdot$ SQLite WAL};
-\node[ui] (tray) at (0, -3.4) {\textbf{Tray UI (\texttt{User Session})}\\Icon minh bạch (NT1) $\cdot$ Cảnh báo 10/5/1p\\Giải thích chặn NT4 $\cdot$ Yêu cầu NT3};
-\node[srv] (server) at (10.2, 0) {\textbf{OGK-Server (FastAPI + Uvicorn)}\\HTTPS TLS 1.2+/1.3 (\texttt{:8443}) $\cdot$ SQLite WAL\\HMAC Policy $\cdot$ WebSocket \texttt{/commands}};
+\node[blk] (agent_svc) at (0, 0) {\textbf{OGK-Agent Service}\\(\texttt{LocalSystem}) $\cdot$ DNS \texttt{127.0.0.1:53}\\App SHA-256 $\cdot$ Monotonic $\cdot$ SQLite};
+\node[ui] (tray) at (0, -3.4) {\textbf{Tray UI \& Child App (\texttt{User Session})}\\Icon minh bạch (NT1) $\cdot$ Cảnh báo 10/5/1p\\Giải thích chặn NT4 $\cdot$ Yêu cầu NT3};
+\node[srv] (server) at (10.2, 0) {\textbf{OGK-Server (FastAPI + Uvicorn)}\\HTTPS TLS 1.2+/1.3 (\texttt{:8443})\\SQLite WAL $\cdot$ HMAC $\cdot$ WSS \texttt{/commands}};
 \node[ui] (dash) at (10.2, -3.4) {\textbf{Dashboard Web (Jinja2 + Vanilla JS)}\\Phụ huynh (\texttt{parent}) \& Trẻ (\texttt{child-view})\\Lịch $7\times 48$ $\cdot$ Lệnh khẩn $\cdot$ Audit Log};
 
 \draw[arr] (agent_svc) -- node[right, xshift=4pt, font=\scriptsize, align=left] {IPC \texttt{127.0.0.1:52111}\\Token + Heartbeat F5} (tray);
@@ -41,7 +41,7 @@ Bảng~\ref{tab:arch_responsibilities} tóm tắt trách nhiệm của từng th
 \hline
 \texttt{OGK-Agent Service} (\texttt{agent/src/service.py}) & Chạy nền dưới quyền \texttt{LocalSystem}; thực thi chặn DNS tại \texttt{127.0.0.1:53}, kiểm soát tiến trình theo SHA-256, đếm screen-time đơn điệu, lưu cache SQLite khóa ACL và đồng bộ với Server. \\
 \hline
-\texttt{Tray UI} (\texttt{agent/src/tray\_ui.py}) & Chạy trong phiên người dùng thường; bảo đảm biểu tượng khay luôn hiện (gửi heartbeat F5 sang Service), hiển thị cảnh báo, giải thích chặn NT4 và gửi yêu cầu NT3. \\
+\texttt{Tray UI} \& \texttt{Child App} (\texttt{tray\_ui.py}, \texttt{child\_app.py}) & Chạy trong phiên người dùng thường; bảo đảm biểu tượng khay luôn hiện (heartbeat F5 sang Service), hiển thị cảnh báo, giải thích chặn NT4, gửi yêu cầu NT3 và ghép đôi trực tiếp qua \texttt{/ipc/enroll}. \\
 \hline
 \texttt{OGK-Server} (\texttt{server/app/}) & Quản lý \texttt{1 phụ huynh : n trẻ : m thiết bị}; cấp mã ghép, ký HMAC-SHA256 cho chính sách, tiếp nhận lô sự kiện chuẩn 7 trường F3, đẩy lệnh khẩn WebSocket $<5$\,s, ghi Audit Log và tự xóa dữ liệu quá 90 ngày. \\
 \hline
@@ -55,14 +55,14 @@ Bảng~\ref{tab:arch_responsibilities} tóm tắt trách nhiệm của từng th
 Quá trình ghép đôi bảo đảm sự đồng ý minh bạch của cha mẹ (Điều 20 NĐ 13/2023/NĐ-CP) và thiết lập kênh tin cậy mật mã trước khi Agent được phép thực thi luật:
 \begin{enumerate}
     \item Phụ huynh đăng nhập Dashboard, chọn hồ sơ trẻ và gọi \texttt{POST /enroll/code} (kèm CSRF token) để sinh mã 8 ký tự ngẫu nhiên từ bảng chữ 32 ký tự an toàn (loại \texttt{0/O/1/I}), hiệu lực đúng \textbf{10 phút} và chỉ dùng một lần.
-    \item Trên máy trẻ, quản trị viên chạy \texttt{service.py --enroll <CODE>}. Agent tính \textit{device fingerprint} cục bộ, xác minh chứng chỉ máy chủ qua \textbf{TLS Certificate Pinning} (SHA-256 của \texttt{server.crt} + Root CA lab \texttt{ca.crt}) rồi gửi \texttt{POST /enroll}.
-    \item Server lưu lại người tạo mã, thời điểm và địa chỉ IP làm bằng chứng đồng thuận, cấp \texttt{device\_id}, \texttt{access\_token} (hạn \textbf{15 phút}) và \texttt{refresh\_token} (hạn 30 ngày, xoay vòng một lần qua \texttt{POST /enroll/refresh} mỗi khi nhận HTTP 401). Khi phụ huynh thu hồi thiết bị (\texttt{POST /devices/\{id\}/revoke}), toàn bộ token bị vô hiệu hóa và WebSocket bị đóng ngay với mã \texttt{4401}.
+    \item Trên máy trẻ, người cài đặt nhập mã qua giao diện \texttt{child\_app.py} (\texttt{POST /ipc/enroll}, không cần terminal) hoặc chạy \texttt{service.py {-}{-}enroll <CODE>}. Agent tính \textit{device fingerprint} cục bộ, xác minh chứng chỉ máy chủ bằng \textbf{TLS Certificate Pinning} ngay trong bước bắt tay TLS (SHA-256 của \texttt{server.crt} + Root CA lab \texttt{ca.crt}) trước khi gửi byte HTTP nào, rồi gọi \texttt{POST /enroll}. Nếu đổi \texttt{server\_url} khi thiết bị đã ghép đôi, \texttt{/ipc/enroll} bắt buộc xác thực mật khẩu phụ huynh (kèm TOTP nếu bật 2FA) và tự khởi động lại luồng WebSocket.
+    \item Server lưu người tạo mã, thời điểm và địa chỉ IP làm bằng chứng đồng thuận, cấp \texttt{device\_id}, \texttt{access\_token} (hạn \textbf{15 phút}), \texttt{refresh\_token} (hạn 30 ngày, xoay vòng một lần nguyên tử qua \texttt{POST /enroll/refresh} khi gặp HTTP 401) và tự động cấp phát khóa \texttt{hmac\_secret} qua kênh TLS đã ghim. Nếu ghép đôi sang hồ sơ trẻ khác, Agent xóa sạch cache/sự kiện của trẻ cũ (\texttt{REENROLL\_\allowbreak PRESERVED\_\allowbreak KEYS}). Khi phụ huynh thu hồi thiết bị (\texttt{POST /\allowbreak devices/\allowbreak \{id\}/\allowbreak revoke}), toàn bộ token bị vô hiệu hóa và WebSocket đóng ngay với mã \texttt{4401}.
 \end{enumerate}
 
 \subsection{Nhịp tim (Heartbeat 60s) \& Lệnh khẩn WebSocket}
 \begin{itemize}
-    \item \textbf{Chu kỳ đồng bộ 60 giây:} Mỗi 60 giây, Agent gọi \texttt{POST /heartbeat} gửi \texttt{policy\_version}, \texttt{used\_seconds\_today}, \texttt{is\_locked}, \texttt{agent\_utc\_ts}. Server trả về \texttt{latest\_\allowbreak policy\_\allowbreak version}, \texttt{server\_utc\_ts}, trạng thái lệch đồng hồ (M6) và danh sách \texttt{pending\_commands}. Nếu \texttt{latest\_\allowbreak policy\_\allowbreak version} lớn hơn bản cục bộ, Agent tải \texttt{GET /policy}, kiểm tra chữ ký \textbf{HMAC-SHA256} (\texttt{canonical\_\allowbreak policy\_bytes}) rồi mới lưu và áp dụng (đo thực tế toàn khâu tải + xác minh chỉ mất $p_{50}=12.5$\,ms). Sau đó Agent xả lô sự kiện chưa gửi qua \texttt{POST /events} (tối đa 500 bản ghi/lô) và đồng bộ phản hồi yêu cầu của trẻ (\texttt{GET /device/requests}).
-    \item \textbf{Kênh lệnh khẩn thời gian thực ($<5$\,s):} Song song với heartbeat, một luồng bất đồng bộ duy trì kết nối \texttt{WSS /commands} (xác thực Bearer token). Khi phụ huynh nhấn \textbf{Khóa ngay (\texttt{LOCK\_NOW})}, \textbf{Mở khóa (\texttt{UNLOCK\_NOW})}, \textbf{Cộng 15 phút (\texttt{ADD\_15\_MIN})} hoặc \textbf{Xóa toàn bộ dữ liệu (\texttt{WIPE\_LOCAL\_DATA})}, \texttt{CommandHub} đẩy tức thì xuống Agent với độ trễ $<5$\,s. Nếu máy đang ngoại tuyến, lệnh nằm trong hàng đợi Server để giao bù ngay khi có heartbeat kế tiếp và đánh dấu \texttt{delivered\_at} chống thực thi lặp.
+    \item \textbf{Chu kỳ đồng bộ 60 giây:} Mỗi 60 giây, Agent gọi \texttt{POST /heartbeat} gửi \texttt{policy\_version}, \texttt{used\_seconds\_today}, \texttt{app\_group\_usage}, \texttt{is\_locked}, \texttt{agent\_utc\_ts}. Server trả về \texttt{latest\_\allowbreak policy\_\allowbreak version}, \texttt{server\_utc\_ts}, trạng thái lệch đồng hồ (M6) và \texttt{pending\_\allowbreak commands}. Nếu \texttt{latest\_\allowbreak policy\_\allowbreak version} lớn hơn bản cục bộ, Agent tải \texttt{GET /policy}, kiểm tra chữ ký \textbf{HMAC-SHA256} (\texttt{canonical\_\allowbreak policy\_bytes}) rồi mới lưu và áp dụng (đo thực tế toàn khâu tải + xác minh chỉ mất $p_{50}=12.5$\,ms). Sau đó Agent xả lô sự kiện chưa gửi qua \texttt{POST /events} (tối đa 500 bản ghi/lô) và đồng bộ phản hồi yêu cầu của trẻ (\texttt{GET /device/requests}).
+    \item \textbf{Kênh lệnh khẩn thời gian thực ($<5$\,s):} Song song với heartbeat, một luồng bất đồng bộ duy trì kết nối \texttt{WSS /commands} (xác thực Bearer token). Khi phụ huynh nhấn \textbf{Khóa ngay (\texttt{LOCK\_NOW})}, \textbf{Mở khóa (\texttt{UNLOCK\_NOW})}, \textbf{Cộng 15 phút (\texttt{ADD\_15\_MIN})} hoặc \textbf{Xóa toàn bộ dữ liệu (\texttt{WIPE\_LOCAL\_DATA})}, \texttt{CommandHub} đẩy tức thì xuống Agent với độ trễ $<5$\,s (riêng thay đổi chính sách/tạm nghỉ/nhiệm vụ thưởng phát tín hiệu nội bộ \texttt{SYNC\_POLICY} để Agent kéo luật mới ngay). Lệnh \texttt{WIPE\_LOCAL\_DATA} xóa sạch lịch sử hoạt động và cache chính sách nhưng vẫn giữ nguyên trạng thái ghép đôi (\texttt{ENROLLMENT\_PRESERVED\_KEYS}). Nếu máy đang ngoại tuyến, lệnh nằm trong hàng đợi Server để giao bù ở heartbeat kế tiếp và đánh dấu \texttt{delivered\_at} chống thực thi lặp.
 \end{itemize}
 
 \subsection{Chế độ ngoại tuyến \& Chính sách hết hạn}

@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 import os
 import sys
 import time
+from typing import Any
 
 from src.local_store import LocalStore
 from src.policy_enforcer import PolicyEnforcer
@@ -20,6 +22,16 @@ EYE_BREAK_INTERVAL_SEC = 20 * 60.0  # Quy tắc nghỉ mắt 20-20-20 (F3 CÓ TH
 WARNING_THRESHOLDS_MIN = (10, 5, 1)
 
 
+@lru_cache(maxsize=1)
+def _get_last_input_info_type():
+    import ctypes
+
+    class _LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    return _LASTINPUTINFO
+
+
 def get_windows_idle_seconds() -> float:
     """Lấy số giây người dùng không thao tác chuột/bàn phím trên Windows."""
     if sys.platform != "win32":
@@ -28,18 +40,16 @@ def get_windows_idle_seconds() -> float:
         import ctypes
         from ctypes import wintypes
 
-        class LASTINPUTINFO(ctypes.Structure):
-            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
+        last_input_cls = _get_last_input_info_type()
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
-        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(last_input_cls)]
         user32.GetLastInputInfo.restype = wintypes.BOOL
         kernel32.GetTickCount64.argtypes = []
         kernel32.GetTickCount64.restype = ctypes.c_uint64
 
-        lii = LASTINPUTINFO()
-        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        lii = last_input_cls()
+        lii.cbSize = ctypes.sizeof(last_input_cls)
         if user32.GetLastInputInfo(ctypes.byref(lii)):
             now_ms = int(kernel32.GetTickCount64()) & 0xFFFFFFFF
             millis = (now_ms - lii.dwTime) & 0xFFFFFFFF
@@ -47,6 +57,90 @@ def get_windows_idle_seconds() -> float:
     except Exception:
         pass
     return 0.0
+
+
+def _is_wts_session_flags_locked(
+    session_flags: int,
+    win_version: tuple[int, int] | None = None,
+) -> bool:
+    """Diễn giải cờ SessionFlags của WTSINFOEX_LEVEL1_W (xử lý đảo cờ trên Windows 7/2008 R2)."""
+    if win_version is None:
+        if sys.platform == "win32":
+            ver = sys.getwindowsversion()
+            win_version = (ver.major, ver.minor)
+        else:
+            win_version = (10, 0)
+    # Windows 7 / Server 2008 R2 (6.1) bị lỗi đảo ngược ý nghĩa 0/1 theo tài liệu Microsoft
+    if win_version == (6, 1):
+        return session_flags == 1
+    # Windows 8/10/11+: WTS_SESSIONSTATE_LOCK == 0, WTS_SESSIONSTATE_UNLOCK == 1
+    return session_flags == 0
+
+
+@lru_cache(maxsize=1)
+def _build_wtsinfoex_types():
+    """Khai báo struct WTSINFOEXW theo wtsapi32.h để ctypes tự căn chỉnh đúng padding sau Level."""
+    import ctypes
+
+    class _WTSINFOEX_LEVEL1_W(ctypes.Structure):
+        _fields_ = [
+            ("SessionId", ctypes.c_uint32),
+            ("SessionState", ctypes.c_int32),
+            ("SessionFlags", ctypes.c_int32),
+            ("WinStationName", ctypes.c_wchar * 33),
+            ("UserName", ctypes.c_wchar * 21),
+            ("DomainName", ctypes.c_wchar * 18),
+            ("LogonTime", ctypes.c_int64),
+            ("ConnectTime", ctypes.c_int64),
+            ("DisconnectTime", ctypes.c_int64),
+            ("LastInputTime", ctypes.c_int64),
+            ("CurrentTime", ctypes.c_int64),
+            ("IncomingBytes", ctypes.c_uint32),
+            ("OutgoingBytes", ctypes.c_uint32),
+            ("IncomingFrames", ctypes.c_uint32),
+            ("OutgoingFrames", ctypes.c_uint32),
+            ("IncomingCompressedBytes", ctypes.c_uint32),
+            ("OutgoingCompressedBytes", ctypes.c_uint32),
+        ]
+
+    class _WTSINFOEX_LEVEL_W(ctypes.Union):
+        _fields_ = [("WTSInfoExLevel1", _WTSINFOEX_LEVEL1_W)]
+
+    class _WTSINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("Level", ctypes.c_uint32),
+            ("Data", _WTSINFOEX_LEVEL_W),
+        ]
+
+    return _WTSINFOEXW, _WTSINFOEX_LEVEL1_W
+
+
+def _parse_wts_info_ex_locked(
+    buf_ptr: int,
+    buf_size: int,
+    expected_session_id: int,
+    win_version: tuple[int, int] | None = None,
+) -> bool:
+    """Đọc WTSSessionInfoEx (WTSINFOEXW) an toàn qua ctypes.Structure thay vì offset cứng."""
+    import ctypes
+
+    wts_info_ex_cls, wts_level1_cls = _build_wtsinfoex_types()
+    min_bytes = (
+        wts_info_ex_cls.Data.offset
+        + wts_level1_cls.SessionFlags.offset
+        + ctypes.sizeof(ctypes.c_int32)
+    )
+    if not buf_ptr or buf_size < min_bytes:
+        return False
+    info_ex = ctypes.cast(buf_ptr, ctypes.POINTER(wts_info_ex_cls)).contents
+    if info_ex.Level != 1:
+        return False
+    level1 = info_ex.Data.WTSInfoExLevel1
+    if level1.SessionId != expected_session_id:
+        return False
+    if level1.SessionState != 0:  # 0 == WTSActive
+        return True
+    return _is_wts_session_flags_locked(int(level1.SessionFlags), win_version=win_version)
 
 
 def is_windows_session_locked() -> bool:
@@ -95,18 +189,13 @@ def is_windows_session_locked() -> bool:
                 wtsapi32.WTSFreeMemory(buf)
 
         # Kiểm tra SessionFlags qua WTSSessionInfoEx (class 25) -> phát hiện chính xác Win+L ngay cả trong Session 0
-        # WTSINFOEXW: Level (DWORD @ 0), Data.WTSINFOEX_LEVEL1_W: SessionId (4), SessionState (8), SessionFlags (12)
+        # Trên Windows x64 có 4 byte padding sau Level (LARGE_INTEGER alignment) -> SessionFlags nằm ở offset 16
         buf_ex = ctypes.c_void_p()
         bytes_ex = wintypes.DWORD()
         if wtsapi32.WTSQuerySessionInformationW(None, active_sid, 25, ctypes.byref(buf_ex), ctypes.byref(bytes_ex)):
             try:
-                if bytes_ex.value >= 16:
-                    level = ctypes.cast(buf_ex, ctypes.POINTER(ctypes.c_uint32))[0]
-                    if level == 1:
-                        session_flags = ctypes.cast(buf_ex, ctypes.POINTER(ctypes.c_long))[3]
-                        # Windows 8/10/11: WTS_SESSIONSTATE_LOCK == 0, WTS_SESSIONSTATE_UNLOCK == 1
-                        if session_flags == 0:
-                            return True
+                if _parse_wts_info_ex_locked(buf_ex.value or 0, int(bytes_ex.value), active_sid):
+                    return True
             finally:
                 wtsapi32.WTSFreeMemory(buf_ex)
 
@@ -384,6 +473,29 @@ class ScreenTimeTracker:
         items = list(self._pending_group_warnings)
         self._pending_group_warnings.clear()
         return items
+
+    def snapshot_status(self) -> ScreenTimeStatus:
+        """Ảnh chụp trạng thái hiện tại từ bộ nhớ/DB (không cộng thêm thời gian hay phát cảnh báo)."""
+        now_local = self._effective_local_dt()
+        paused, pause_until = self._enforcer.is_parent_paused(self.effective_utc_dt())
+        reward_bonus_min = self._enforcer.get_reward_bonus_minutes(self._local_date_str())
+        quota_min = self._enforcer.get_daily_quota_minutes(now_local)
+        quota_sec = quota_min * 60.0 + self._bonus_seconds + reward_bonus_min * 60.0
+        remaining_sec = max(0.0, quota_sec - self._used_seconds)
+        should_lock = self._force_locked
+        lock_reason = "Phụ huynh đã khóa thiết bị từ xa." if should_lock else ""
+        return ScreenTimeStatus(
+            used_seconds=self._used_seconds,
+            quota_seconds=quota_sec,
+            remaining_seconds=remaining_sec,
+            should_lock=should_lock,
+            lock_reason=lock_reason,
+            grace_remaining_seconds=0.0,
+            clock_tampered=self._clock_tampered,
+            parent_paused=paused,
+            parent_pause_until=pause_until,
+            reward_bonus_minutes=reward_bonus_min,
+        )
 
     def tick(
         self,

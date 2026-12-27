@@ -577,7 +577,7 @@ class AgentCoordinator:
         self._ws_stop_event: threading.Event | None = None
 
         self._state_lock = threading.RLock()
-        self._sync_lock = threading.Lock()
+        self._sync_lock = threading.RLock()
         self._rewards_cache_ts: float = 0.0
         self._rewards_cache_payload: dict[str, Any] | None = None
         self._stopped = False
@@ -643,6 +643,10 @@ class AgentCoordinator:
         self._clock_warned: bool = False
         self._last_policy_version: int = store.get_policy_version()
         self._refresh_identity_and_dns()
+        self.ipc_state.update_status(
+            self.tracker.snapshot_status(),
+            app_group_usage=self.tracker.get_group_statuses(),
+        )
 
     def _effective_foreground_identity(self) -> tuple[str | None, str | None]:
         """Ưu tiên cửa sổ foreground trực tiếp; nếu chạy Session 0 trả None thì dùng báo cáo từ Tray UI (Session 1+)."""
@@ -740,7 +744,7 @@ class AgentCoordinator:
         return {"ok": True, "queued": True, "request": {"id": local_id, "kind": kind, "status": "pending"}}
 
     def _get_transparency_payload(self) -> dict[str, Any]:
-        start_local = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        start_local = self.tracker.effective_utc_dt().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
         summary = self.store.get_today_transparency_summary(start_local.astimezone(timezone.utc))
         with self.ipc_state._lock:
             st = dict(self.ipc_state.screen_status)
@@ -964,6 +968,7 @@ class AgentCoordinator:
     def handle_remote_command(self, cmd: dict[str, Any]) -> None:
         """Xử lý lệnh khẩn nhận qua WebSocket hoặc Heartbeat (thread-safe)."""
         action = str(cmd.get("action", "")).upper()
+        sync_target: SyncClient | None = None
         with self._state_lock:
             if action == "LOCK_NOW":
                 self.tracker.set_force_locked(True)
@@ -983,18 +988,7 @@ class AgentCoordinator:
                 self._rewards_cache_ts = 0.0
                 self._rewards_cache_payload = None
                 if self.sync_client and self.store.get_state("access_token"):
-                    try:
-                        if self.sync_client.fetch_policy():
-                            new_ver = self.store.get_policy_version()
-                            if new_ver != self._last_policy_version:
-                                self.store.add_audit_log(
-                                    "Ba/Mẹ (chính sách)",
-                                    f"Đồng bộ quy định v{self._last_policy_version} -> v{new_ver}",
-                                )
-                                self._last_policy_version = new_ver
-                                self._refresh_identity_and_dns()
-                    except Exception as exc:
-                        logger.debug("SYNC_POLICY lỗi: %s", exc)
+                    sync_target = self.sync_client
             elif action == "WIPE_LOCAL_DATA":
                 # Xóa sạch dữ liệu hoạt động/cache của trẻ NHƯNG GIỮ NGUYÊN ghép đôi & DNS backup
                 self._rewards_cache_ts = 0.0
@@ -1019,6 +1013,23 @@ class AgentCoordinator:
                     "Đã xóa dữ liệu cục bộ",
                     "Dữ liệu hoạt động trên thiết bị này đã được xóa theo yêu cầu của Ba/Mẹ (thiết bị vẫn giữ ghép đôi).",
                 )
+
+        # Gọi mạng fetch_policy() ngoài _state_lock (dùng _sync_lock) để không chặn step_once()/IPC
+        if sync_target is not None:
+            with self._sync_lock:
+                try:
+                    if sync_target.fetch_policy():
+                        with self._state_lock:
+                            new_ver = self.store.get_policy_version()
+                            if new_ver != self._last_policy_version:
+                                self.store.add_audit_log(
+                                    "Ba/Mẹ (chính sách)",
+                                    f"Đồng bộ quy định v{self._last_policy_version} -> v{new_ver}",
+                                )
+                                self._last_policy_version = new_ver
+                                self._refresh_identity_and_dns()
+                except Exception as exc:
+                    logger.debug("SYNC_POLICY lỗi: %s", exc)
 
     def sync_once(self) -> None:
         """Thực hiện một chu kỳ đồng bộ với OGK-Server (heartbeat, policy, events, requests)."""
@@ -1146,12 +1157,19 @@ class AgentCoordinator:
                 self._enqueue_agent_event("locked", status.lock_reason or "locked")
                 self.ipc_state.push_notification("locked", "Tạm khóa máy tính", status.lock_reason)
                 if self._enable_os_lock and not session_locked:
-                    lock_windows_workstation()
+                    if not lock_windows_workstation():
+                        logger.warning("Không thể khóa màn hình Windows (lock_windows_workstation trả về False).")
                     self._last_os_lock_attempt = now_mono
+                elif not self._enable_os_lock:
+                    logger.info(
+                        "Đã kích hoạt trạng thái khóa (%s) nhưng OGK_ENABLE_OS_LOCK đang tắt (chỉ khóa logic).",
+                        status.lock_reason or "locked",
+                    )
             elif status.should_lock and self._enable_os_lock and not session_locked:
                 # Nếu trẻ đăng nhập lại khi máy vẫn đang trong trạng thái bị khóa -> tự khóa lại sau 5s
                 if (now_mono - self._last_os_lock_attempt) >= 5.0:
-                    lock_windows_workstation()
+                    if not lock_windows_workstation():
+                        logger.warning("Không thể khóa lại màn hình Windows (lock_windows_workstation trả về False).")
                     self._last_os_lock_attempt = now_mono
             self._was_locked = status.should_lock
 

@@ -53,6 +53,8 @@ python src\service.py start
 Nếu chưa cài Service hoặc chạy thử bằng tài khoản thường (sẽ tự dùng DB tạm tại `agent\data\agent.db` nếu `ProgramData` đang khóa quyền):
 ```powershell
 $env:OGK_IPC_TOKEN = "lab-ipc-token-123"
+# Tùy chọn: bật khóa màn hình Windows thật khi hết giờ / bấm "Khóa ngay" (mặc định bật sẵn trong Windows Service)
+# $env:OGK_ENABLE_OS_LOCK = "1"
 python src\service.py --console
 ```
 

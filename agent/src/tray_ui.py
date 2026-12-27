@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("ogk.tray_ui")
@@ -1161,6 +1162,16 @@ class OGKTrayApp:
             self.send_heartbeat_once()
 
 
+@lru_cache(maxsize=1)
+def _get_user_last_input_info_type():
+    import ctypes
+
+    class _LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    return _LASTINPUTINFO
+
+
 def _get_user_idle_seconds() -> Optional[float]:
     """Lấy thời gian idle của phiên người dùng Windows (Session 1+) để gửi kèm heartbeat."""
     if sys.platform != "win32":
@@ -1169,18 +1180,16 @@ def _get_user_idle_seconds() -> Optional[float]:
         import ctypes
         from ctypes import wintypes
 
-        class LASTINPUTINFO(ctypes.Structure):
-            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
+        last_input_cls = _get_user_last_input_info_type()
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
-        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+        user32.GetLastInputInfo.argtypes = [ctypes.POINTER(last_input_cls)]
         user32.GetLastInputInfo.restype = wintypes.BOOL
         kernel32.GetTickCount64.argtypes = []
         kernel32.GetTickCount64.restype = ctypes.c_uint64
 
-        lii = LASTINPUTINFO()
-        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        lii = last_input_cls()
+        lii.cbSize = ctypes.sizeof(last_input_cls)
         if user32.GetLastInputInfo(ctypes.byref(lii)):
             now_ms = int(kernel32.GetTickCount64()) & 0xFFFFFFFF
             millis = (now_ms - lii.dwTime) & 0xFFFFFFFF

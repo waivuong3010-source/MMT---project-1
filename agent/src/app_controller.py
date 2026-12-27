@@ -24,11 +24,17 @@ def get_foreground_app_identity() -> tuple[str | None, str | None]:
         import ctypes
         from ctypes import wintypes
 
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+        hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return None, None
         pid = wintypes.DWORD()
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if not pid.value:
             return None, None
         proc = psutil.Process(pid.value)

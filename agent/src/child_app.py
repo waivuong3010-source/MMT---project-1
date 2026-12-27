@@ -909,6 +909,10 @@ class OGKChildDesktopApp:
                 self.alert_banner.configure(text=f"⚠ {latest['title']}: {latest['message']}")
                 self.alert_banner.pack(fill=tk.X, pady=(10, 0))
                 self._append_notice(latest["title"], latest["message"])
+            elif status.parent_paused or (
+                not status.is_locked and not status.in_grace_period and status.remaining_minutes > 10
+            ):
+                self.alert_banner.pack_forget()
 
         # Thông báo chặn NT4 (chống lặp khi chạy chế độ --peek cùng Tray UI)
         for raw_block in status.pending_block_events:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 import ipaddress
 import logging
 import os
@@ -291,6 +292,7 @@ class AdapterDnsGuard:
         return all_ok
 
 
+@lru_cache(maxsize=1)
 def _build_wfp_ctypes():
     """Định nghĩa cấu trúc ctypes khớp ABI Windows x64 của fwpmu.h / fwptypes.h."""
     import ctypes

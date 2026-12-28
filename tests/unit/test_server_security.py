@@ -357,3 +357,76 @@ def test_csp_allows_only_the_child_selector_inline_handler(tmp_path: Path) -> No
     expected = base64.b64encode(hashlib.sha256(b"this.form.submit()").digest()).decode()
     assert f"'sha256-{expected}'" in csp and "'unsafe-hashes'" in csp
     assert "'unsafe-inline'" not in csp.split("script-src", 1)[1].split(";", 1)[0]
+
+
+def test_user_registration_flow_and_validation(tmp_path: Path) -> None:
+    client = make_server(tmp_path)
+
+    # Trang đăng nhập có link sang /register và trang /register render hợp lệ + cấp pre-CSRF
+    login_page = client.get("/login")
+    assert login_page.status_code == 200 and 'href="/register"' in login_page.text
+    reg_page = client.get("/register")
+    assert reg_page.status_code == 200 and 'action="/auth/register"' in reg_page.text
+
+    # Lấy CSRF token
+    csrf = client.get("/auth/csrf").json()["csrf_token"]
+
+    # Từ chối khi thiếu CSRF
+    no_csrf = client.post("/auth/register", json={"username": "new_parent", "password": "StrongPassword@2026"})
+    assert no_csrf.status_code == 403
+
+    # Từ chối tên đăng nhập không hợp lệ, mật khẩu < 10 ký tự, mật khẩu xác nhận lệch
+    bad_user = client.post(
+        "/auth/register",
+        json={"username": "ab", "password": "StrongPassword@2026", "confirm_password": "StrongPassword@2026"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert bad_user.status_code == 400
+
+    short_pw = client.post(
+        "/auth/register",
+        json={"username": "new_parent", "password": "short", "confirm_password": "short"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert short_pw.status_code == 400
+
+    mismatch = client.post(
+        "/auth/register",
+        json={"username": "new_parent", "password": "StrongPassword@2026", "confirm_password": "OtherPassword@2026"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert mismatch.status_code == 400
+
+    # Trùng tên đăng nhập (kể cả khác hoa/thường) -> 409
+    dup = client.post(
+        "/auth/register",
+        json={"username": "PARENT_DEMO", "password": "StrongPassword@2026", "confirm_password": "StrongPassword@2026"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert dup.status_code == 409
+
+    # Đăng ký thành công: role luôn là 'parent' (bỏ qua mọi trường role gửi lên) và tự đăng nhập
+    ok = client.post(
+        "/auth/register",
+        json={
+            "username": "parent_new_01",
+            "password": "StrongPassword@2026",
+            "confirm_password": "StrongPassword@2026",
+            "role": "admin",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert ok.status_code == 201
+    body = ok.json()
+    assert body["ok"] is True and body["user"] == "parent_new_01" and body["role"] == "parent"
+
+    me = client.get("/auth/me")
+    assert me.status_code == 200 and me.json()["username"] == "parent_new_01" and me.json()["role"] == "parent"
+
+    # Phụ huynh mới vào /dashboard sẽ thấy màn hình tạo hồ sơ trẻ đầu tiên
+    dash = client.get("/dashboard")
+    assert dash.status_code == 200 and "Chưa có hồ sơ trẻ nào" in dash.text
+
+    # Đã đăng nhập truy cập /register sẽ tự chuyển về /dashboard
+    reg_redir = client.get("/register", follow_redirects=False)
+    assert reg_redir.status_code == 303 and reg_redir.headers["location"] == "/dashboard"

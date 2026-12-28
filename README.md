@@ -124,4 +124,3 @@ python -m unittest discover -s tests -t . -v
 - [Khai báo sử dụng AI (AI_USAGE.md)](docs/AI_USAGE.md)
 - [Hợp đồng kỹ thuật nội bộ nhóm](docs/TECH_CONTRACT.md)
 - [Bảng phân công & tiến độ 6 tuần (TODO.md)](docs/TODO.md)
-- [Checklist Báo cáo kỹ thuật mạng M1–M6](docs/NETWORK_REPORT_NOTES.md)

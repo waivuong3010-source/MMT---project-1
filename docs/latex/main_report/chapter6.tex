@@ -90,19 +90,21 @@ Nhóm thực hiện đo thời gian các bước cài đặt theo đúng \texttt
 {\linespread{1.15}\selectfont\small
 \begin{tabularx}{\textwidth}{|p{4.8cm}|X|c|}
 \hline
-\textbf{Thành viên} & \textbf{Nhiệm vụ chính đã thực hiện} & \textbf{Tỷ lệ (\%)} \\
+\textbf{Thành viên} & \textbf{Nhiệm vụ chính đã thực hiện} & \textbf{Đóng góp (\%)} \\
 \hline
-Thành viên 1 (Leader)\newline Vương Thành Phát -- 25122034 & OGK-Agent Core, DNS Proxy, App/Screen-time, Phụ lục M1--M6 & ...\% \\
+Thành viên 1 (Leader)\newline Vương Thành Phát -- 25122034 & OGK-Agent Core, DNS Proxy, App/Screen-time, Network Guard (WFP/Adapter), Phụ lục M1--M6 & \textbf{100\%} \\
 \hline
-Thành viên 2\newline Ngô Hoàng Bảo Thạch -- 25122040 & OGK-Server, Bảo mật F5, Seed 200+ \& 60 domain, PRIVACY \& THREATMODEL & ...\% \\
+Thành viên 2\newline Ngô Hoàng Bảo Thạch -- 25122040 & OGK-Server, Bảo mật F5, Cloudflare Tunnel Deploy, Seed 200+ \& 60 domain, PRIVACY \& THREATMODEL & \textbf{100\%} \\
 \hline
-Thành viên 3\newline Nguyễn Xuân Hoàng -- 25122021 & Tray UI, Dashboard responsive, Bộ kiểm thử /tests, README \& Video demo & ...\% \\
+Thành viên 3\newline Nguyễn Xuân Hoàng -- 25122021 & Tray UI, Child App, Dashboard responsive, Bộ kiểm thử \texttt{/tests}, README \& Video demo & \textbf{100\%} \\
 \hline
-\textbf{Tổng cộng} & & \textbf{100\%} \\
+\textbf{Đánh giá chung} & \textbf{Cả 3 thành viên hoàn thành đầy đủ, đồng đều toàn bộ hạng mục được giao} & \textbf{100\%} \\
 \hline
 \end{tabularx}
 }
 \end{table}
+
+\textbf{Tự đánh giá đóng góp của nhóm:} Cả ba thành viên đều tham gia xuyên suốt 6 tuần thực hiện, hoàn thành \textbf{100\%} các mô-đun phụ trách đúng hợp đồng giao tiếp \texttt{TECH\_CONTRACT.md}, đồng thời cùng rà soát bảo mật chéo (Server--Agent--Dashboard), kiểm thử tích hợp thực tế qua cả mạng cục bộ lẫn Cloudflare Tunnel và hoàn thiện đầy đủ tài liệu báo cáo.
 
 \section{Kết luận \& Hướng phát triển}
 Hệ thống OGK đã hiện thực đầy đủ triết lý \emph{``Công cụ đồng hành, không phải phần mềm theo dõi lén''}, kết hợp giữa năng lực kiểm soát kỹ thuật ở tầng dịch vụ/mạng và tính minh bạch hai chiều ở giao diện trẻ em lẫn phụ huynh. Toàn bộ \textbf{157 test tự động} (\texttt{pytest tests/ -v}, gồm 141 unit test và 16 kịch bản tích hợp qua HTTPS/WebSocket thật trên 19 tệp kiểm thử) đạt \textbf{100\%} (0 lỗi, 0 skip).

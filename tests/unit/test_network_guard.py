@@ -14,7 +14,9 @@ from src.local_store import LocalStore  # noqa: E402
 from src.network_guard import (  # noqa: E402
     AdapterDnsGuard,
     NetworkDnsGuard,
+    WfpDnsPortGuard,
     _build_wfp_ctypes,
+    _resolve_current_process_exe,
     parse_netsh_dns,
     parse_netsh_interfaces,
 )
@@ -281,3 +283,15 @@ def test_network_guard_retries_activate_when_adapter_connects_later_and_backs_up
     assert state["v4"]["Wi-Fi"]["mode"] == "dhcp"
     assert state["v4"]["Ethernet"] == {"mode": "static", "servers": ["1.1.1.1"]}
     store.close()
+
+
+def test_wfp_guard_resolves_real_process_image_not_venv_launcher() -> None:
+    resolved = _resolve_current_process_exe()
+    assert Path(resolved).is_file()
+    guard = WfpDnsPortGuard()
+    assert guard._exe_path == resolved
+    if sys.platform == "win32":
+        base_exe = getattr(sys, "_base_executable", None)
+        if base_exe and Path(base_exe).is_file():
+            assert Path(resolved).resolve() == Path(base_exe).resolve()
+

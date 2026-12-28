@@ -5,9 +5,9 @@
 ## Tóm tắt Phân công & Đánh giá Đóng góp
 | Thành viên | Họ và tên | Vai trò chính | Phụ trách chính | % Đóng góp (Chốt tuần 6) |
 | :--- | :--- | :--- | :--- | :---: |
-| **Thành viên 1 (Leader)** | Vương Thành Phát (`25122034`) | Agent Core & Hệ thống/Mạng | `/agent/src/*` (trừ `tray_ui.py`), Phụ lục M1–M6 (`BaoCaoKyThuatMang.pdf`) | `...%` |
-| **Thành viên 2** | Ngô Hoàng Bảo Thạch (`25122040`) | Backend Server & Bảo mật | `/server/*`, `THREATMODEL.md`, `PRIVACY.md`, Seed 200+ & 60 domain | `...%` |
-| **Thành viên 3** | Nguyễn Xuân Hoàng (`25122021`) | Tray UI, Dashboard & QA | `/agent/src/tray_ui.py`, `/dashboard/*`, `/tests/*`, `README.md`, `video.mp4` | `...%` |
+| **Thành viên 1 (Leader)** | Vương Thành Phát (`25122034`) | Agent Core & Hệ thống/Mạng | `/agent/src/*` (trừ `tray_ui.py`), Phụ lục M1–M6 (`BaoCaoKyThuatMang.pdf`) | `100%` |
+| **Thành viên 2** | Ngô Hoàng Bảo Thạch (`25122040`) | Backend Server & Bảo mật | `/server/*`, Cloudflare Tunnel, `THREATMODEL.md`, `PRIVACY.md`, Seed 200+ & 60 domain | `100%` |
+| **Thành viên 3** | Nguyễn Xuân Hoàng (`25122021`) | Tray UI, Dashboard & QA | `/agent/src/tray_ui.py`, `/dashboard/*`, `/tests/*`, `README.md`, `video.mp4` | `100%` |
 
 ---
 

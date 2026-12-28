@@ -88,23 +88,75 @@ python run_server.py
 - *Cổng `8443` đang bị chiếm:* đổi sang cổng khác bằng `--port 9443` (hoặc `-Port 9443` với script Cloudflare).
 - *Truy cập từ máy khác trong cùng mạng LAN:* mở cổng TCP `8443` trên Windows Firewall hoặc dùng **Cách A (Cloudflare Tunnel)** để không cần cấu hình tường lửa / NAT.
 
-### 4.2. Cài đặt và chạy OGK-Agent trên Windows
-Xem chi tiết tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
+### 4.2. Cài đặt và chạy OGK-Agent trên máy của trẻ (Windows 10/11)
+Xem thêm hướng dẫn cài Windows Service (`LocalSystem`) tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
+
+#### Bước 1 — Cài đặt môi trường Python cho Agent
+Mở PowerShell tại thư mục `agent`:
 ```powershell
 cd agent
 python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# 1) Chạy Agent ở chế độ console (hoặc cài Windows Service bằng `python -m src.service install`):
-python -m src.service --console
-# 2) Khởi chạy Tray UI và/hoặc Màn hình chính Child App trong phiên người dùng (User Session, không cần Admin):
-python src\tray_ui.py
-python src\child_app.py
-# -> Có thể nhập trực tiếp mã ghép đôi 8 ký tự trên giao diện Child App (hoặc qua CLI: `python -m src.service --enroll <MA_8_KY_TU>`).
-# (Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa có Service):
-python src\tray_ui.py --demo
-python src\child_app.py --demo
 ```
+*(Nếu dùng Cloudflare Tunnel ở Cách A mục 4.1, **không cần** tạo hay chép `agent\certs\ca.crt`. Nếu nối trực tiếp bằng IP LAN `https://<IP_SERVER>:8443`, chép 2 tệp công khai `ca.crt` và `server.crt` từ máy Server vào `agent\certs\` — tuyệt đối không chép `ca.key`, `server.key`.)*
+
+#### Bước 2 — Ghép đôi thiết bị & chạy OGK-Agent (Cửa sổ 1 — PowerShell **Run as Administrator**)
+> Mở PowerShell **Run as Administrator** để Agent mở được cổng DNS `127.0.0.1:53`, tự khóa DNS card mạng (`NetworkDnsGuard`) và khóa màn hình Windows thật (`OGK_ENABLE_OS_LOCK`).
+
+```powershell
+cd agent
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+
+# 1) Đăng nhập Dashboard Phụ huynh (<URL_SERVER>/login) -> chọn hồ sơ trẻ -> bấm "Tạo mã ghép đôi 8 ký tự"
+#    Sau đó chạy ghép đôi (Server tự đồng bộ khóa HMAC qua HTTPS; thêm --device-name "Ten-May" nếu muốn):
+python src\service.py --enroll <MA_8_KY_TU> --server <URL_SERVER>
+#    Ví dụ với Cloudflare Tunnel:
+#    python src\service.py --enroll AB12CD34 --server https://xxxx.trycloudflare.com
+
+# 2) Kiểm tra lại trạng thái (phải thấy Device ID mới và Policy Version >= 1):
+python src\service.py --status
+
+# 3) Bật khóa DNS card mạng + WFP chống vượt rào và bật khóa màn hình Windows thật, rồi chạy Agent:
+$env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"
+$env:OGK_ENABLE_OS_LOCK = "1"
+#    (Nếu bước --enroll trước đó lỡ chạy ở PowerShell quyền thường thì trỏ lại đúng DB cục bộ để khỏi enroll lại):
+#    $env:OGK_DB_PATH = "$PWD\data\agent.db"
+ipconfig /flushdns
+python src\service.py --console
+```
+Giữ nguyên cửa sổ này đang chạy (khi thấy dòng `OGK-Agent console đang chạy (IPC http://127.0.0.1:52111, ...)` là sẵn sàng).
+- *(Hoặc cài chạy nền bằng Windows Service `LocalSystem`: xem mục 2–4 trong [agent/README_SERVICE.md](agent/README_SERVICE.md); ở chế độ Service, cả `OGK_ENABLE_NETWORK_DNS_GUARD` và `OGK_ENABLE_OS_LOCK` đều tự bật mặc định).*
+- **Khi dừng test:** Nhấn **`Ctrl+C`** trong cửa sổ `service.py --console` để `NetworkDnsGuard` tự hoàn nguyên DNS card mạng về DHCP.
+
+#### Bước 3 — Mở Tray UI & Child App (Cửa sổ 2 — PowerShell **quyền User thường**, không cần Admin)
+Mở **sau khi** Cửa sổ 1 đã chạy xong:
+```powershell
+cd agent
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+
+# Bắt buộc giữ Tray UI chạy (nếu tắt/ẩn icon > 45 giây, Agent sẽ tự dừng theo cơ chế chống lạm dụng F5):
+python src\tray_ui.py
+```
+- Nếu muốn mở thêm màn hình chính **Child App** song song với Tray UI, mở thêm 1 cửa sổ PowerShell thường khác và truyền cờ **`--peek`** để không xung đột watchdog:
+  ```powershell
+  python src\child_app.py --peek
+  ```
+- *(Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa bật Agent: `python src\tray_ui.py --demo` / `python src\child_app.py --demo`).*
+
+#### Bước 4 — Tắt Secure DNS (DoH) trên trình duyệt để chặn web hiệu lực ngay
+- Vào **Settings** của Chrome / Edge → tìm **`Use secure DNS`** → chuyển sang **Off** *(hoặc áp dụng khóa Registry `DnsOverHttpsMode = off` ở mục 6 của [agent/README_SERVICE.md](agent/README_SERVICE.md))*.
+- **Đóng hẳn rồi mở lại trình duyệt** để xóa DNS cache & kết nối QUIC cũ trước khi thử truy cập trang bị chặn (vd `youtube.com`, `roblox.com`).
+
+**Xử lý nhanh lỗi thường gặp trên máy trẻ:**
+- *PowerShell báo `running scripts is disabled` khi chạy `Activate.ps1`:* chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` trước, hoặc gọi thẳng `.\.venv\Scripts\python.exe src\service.py ...`.
+- *`tray_ui.py` báo `WinError 10061` (actively refused):* do `service.py` chưa chạy hoặc đã dừng — hãy bật `service.py --console` (hoặc Service) trước rồi mới mở `tray_ui.py`.
+- *Bấm "Khóa ngay" trên Dashboard nhưng màn hình Windows không khóa:* ở chế độ `--console` phải đặt `$env:OGK_ENABLE_OS_LOCK = "1"` trước khi chạy; lưu ý khi test xong nhớ bấm **Mở khóa** trên Dashboard (nếu không Agent sẽ tự khóa lại sau 5 giây).
+- *Thêm tên miền vào danh sách chặn (vd `youtube.com`) nhưng trình duyệt vẫn vào được:* đảm bảo đã chạy PowerShell **Admin** với `$env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"`, đã tắt *Use secure DNS* (DoH) trên trình duyệt, chạy `ipconfig /flushdns` và đóng mở lại trình duyệt.
+- *Lỡ tắt ngang cửa sổ Agent làm DNS kẹt ở `127.0.0.1` (mất mạng):* chạy trong PowerShell Admin: `netsh interface ipv4 set dnsservers name="Wi-Fi" source=dhcp` (thay `"Wi-Fi"` bằng `"Ethernet"` nếu dùng dây mạng).
 
 ### 4.3. Chạy kiểm thử tự động (Unit Tests + Integration Scenarios)
 ```powershell

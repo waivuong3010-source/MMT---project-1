@@ -2,12 +2,13 @@
 
 \section{Thiết kế Cơ sở dữ liệu \& API FastAPI}
 
-\subsection{Kiến trúc mã nguồn}
+\subsection{Kiến trúc mã nguồn \& Triển khai Cloudflare Tunnel}
 OGK-Server (\texttt{server/}) được xây dựng bằng FastAPI \cite{fastapiDocs}, SQLAlchemy 2.0 và SQLite ở chế độ \textbf{WAL} (\emph{Write-Ahead Logging}) để heartbeat của nhiều Agent và thao tác của Dashboard có thể đọc/ghi đồng thời. Mã nguồn chia lớp rõ ràng:
 \begin{itemize}
     \item \texttt{app/config.py}: đọc toàn bộ khóa bí mật (\texttt{OGK\_HMAC\_SECRET}, \texttt{OGK\_AES\_KEY}, \texttt{OGK\_DEVICE\_PEPPER}) từ biến môi trường/tệp \texttt{.env}; chế độ \texttt{production} từ chối khởi động nếu thiếu khóa (không hardcode).
     \item \texttt{app/models.py}: 14 bảng; \texttt{app/security.py}: mật mã, phiên, CSRF, RBAC; \texttt{app/services.py}: nghiệp vụ dùng chung (chính sách, audit, lệnh khẩn, báo cáo, xóa dữ liệu).
     \item \texttt{app/routers/}: \texttt{auth}, \texttt{enroll}, \texttt{policy}, \texttt{events}, \texttt{commands} (WebSocket), \texttt{reports}, \texttt{audit} và \texttt{web} (render template Jinja2 của Dashboard với dữ liệu thật).
+    \item \textbf{Triển khai công khai qua Cloudflare Tunnel (\texttt{server/scripts/deploy\_cloudflare.ps1}):} Bên cạnh chế độ chạy cục bộ/LAN (\texttt{https://localhost:8443}), nhóm xây dựng kịch bản tự động 1 lệnh khởi chạy \texttt{OGK-Server} kèm \texttt{cloudflared} để mở đường dẫn công khai \texttt{https://xxxx.trycloudflare.com} (Quick Tunnel) hoặc tên miền cố định qua tham số \texttt{-TunnelToken} (Cloudflare Zero Trust Named Tunnel). Cơ chế đường hầm ra ngoài (\emph{outbound-only}) cho phép máy trẻ/VM và điện thoại phụ huynh truy cập Dashboard/API/WebSocket từ mọi mạng mà không cần mở cổng NAT hay cấu hình tường lửa Windows. Khi kết nối qua tên miền Cloudflare công khai, Agent bỏ qua tệp \texttt{ca.crt} tự ký của lab để xác thực trực tiếp bằng chuỗi chứng chỉ TLS công khai chuẩn của Cloudflare.
 \end{itemize}
 
 \subsection{Mô hình dữ liệu 1 phụ huynh : n trẻ : m thiết bị}

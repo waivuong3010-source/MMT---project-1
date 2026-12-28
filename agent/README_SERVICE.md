@@ -50,13 +50,19 @@ python src\service.py start
 - *(Gỡ cài đặt khi test: `python src\service.py stop` → `python src\service.py remove`).*
 
 ### Chạy thử nhanh ở chế độ Console (không cần cài Windows Service)
-Nếu chưa cài Service hoặc chạy thử bằng tài khoản thường (sẽ tự dùng DB tạm tại `agent\data\agent.db` nếu `ProgramData` đang khóa quyền):
+Nếu chưa cài Service, mở PowerShell **Run as Administrator** (để mở được DNS Proxy cổng `53` và khóa DNS card mạng) và chạy:
 ```powershell
-$env:OGK_IPC_TOKEN = "lab-ipc-token-123"
-# Tùy chọn: bật khóa màn hình Windows thật khi hết giờ / bấm "Khóa ngay" (mặc định bật sẵn trong Windows Service)
-# $env:OGK_ENABLE_OS_LOCK = "1"
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+# Bật tự khóa DNS card mạng + WFP chống vượt cổng 53/853 và khóa màn hình Windows thật (mặc định bật sẵn trong Windows Service)
+$env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"
+$env:OGK_ENABLE_OS_LOCK = "1"
+# (Tùy chọn: nếu trước đó đã --enroll ở PowerShell thường, trỏ đúng DB cục bộ để không phải ghép đôi lại)
+# $env:OGK_DB_PATH = "$PWD\data\agent.db"
+ipconfig /flushdns
 python src\service.py --console
 ```
+*(Nhấn `Ctrl+C` để dừng sạch và tự hoàn nguyên DNS gốc về DHCP. Nếu chạy bằng tài khoản thường không Admin, Agent sẽ tự dùng DB tạm tại `agent\data\agent.db` và bỏ qua cổng DNS `53`/WFP.)*
 
 ## 5. Khởi chạy Tray UI trong phiên người dùng (User Session)
 - Tray UI bắt buộc phải hiển thị icon ở khay hệ thống (NT1 & cơ chế chống lạm dụng F5: nếu Tray UI tắt hoặc ẩn icon > 45 giây, Service `OGKAgent` sẽ tự dừng).

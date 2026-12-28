@@ -463,11 +463,34 @@ def _current_process_sid_string() -> str | None:
         return None
 
 
+def _resolve_current_process_exe() -> str:
+    """Lấy đường dẫn tệp thực thi thật của tiến trình hiện tại (xử lý đúng Python .venv launcher trên Windows)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            kernel32 = ctypes.WinDLL("kernel32")
+            kernel32.GetModuleFileNameW.argtypes = [wt.HMODULE, wt.LPWSTR, wt.DWORD]
+            kernel32.GetModuleFileNameW.restype = wt.DWORD
+            buf_len = 32768
+            buf = ctypes.create_unicode_buffer(buf_len)
+            length = int(kernel32.GetModuleFileNameW(None, buf, buf_len))
+            if 0 < length < buf_len and buf.value:
+                path = buf.value
+                if path.startswith("\\\\?\\") and not path.startswith("\\\\?\\UNC\\"):
+                    path = path[4:]
+                return path
+        except Exception:
+            pass
+    return getattr(sys, "_base_executable", None) or sys.executable
+
+
 class WfpDnsPortGuard:
     """Chặn outbound cổng 53 (UDP/TCP) cho mọi tiến trình trừ OGK-Agent Service bằng WFP động."""
 
     def __init__(self, exe_path: str | None = None, block_dot_853: bool = True) -> None:
-        self._exe_path = exe_path or sys.executable
+        self._exe_path = exe_path or _resolve_current_process_exe()
         self._block_dot_853 = block_dot_853
         self._engine: Any = None
         self._filter_ids: list[int] = []

@@ -24,27 +24,69 @@
 | Góc nhìn trẻ (`child-view`) | `child_demo` | `OgkChild@2026!` | Chỉ xem dữ liệu & nhật ký luật của Bé Minh |
 | Quản trị (`admin`) | `admin_demo` | `OgkAdmin@2026` | Xem toàn bộ, chạy xóa dữ liệu quá hạn |
 
-## 4. Hướng dẫn cài đặt nhanh trên máy sạch (Mục tiêu <= 15 phút)
-### 4.1. Cài đặt và chạy OGK-Server
+## 4. Hướng dẫn cài đặt nhanh trên máy mới (Mục tiêu <= 15 phút)
+### 4.1. Cài đặt và chạy OGK-Server trên máy mới
+
+**Chuẩn bị chung (trên máy sạch):**
+1. Cài đặt **Git** và **Python 3.11+** (khi cài Python trên Windows, nhớ tick **Add python.exe to PATH**).
+2. Clone mã nguồn về máy:
+   ```powershell
+   git clone https://github.com/waivuong3010-source/MMT---project-1.git
+   cd MMT---project-1
+   ```
+
+#### Cách A — Chạy tự động 1 lệnh + mở công khai qua Cloudflare Tunnel (Windows, khuyến nghị cho demo nhiều máy / VM / điện thoại)
+Script [server/scripts/deploy_cloudflare.ps1](server/scripts/deploy_cloudflare.ps1) sẽ tự động làm toàn bộ các bước: tạo `server\.venv`, cài thư viện, sinh 3 khóa bí mật thật trong `server\.env`, sinh chứng chỉ TLS lab, seed CSDL SQLite, khởi chạy `OGK-Server` (HTTPS) và mở link công khai `https://xxxx.trycloudflare.com` kèm sẵn lệnh `--enroll` cho máy trẻ/VM.
+
+```powershell
+# Chạy tại thư mục gốc repo (cho phép chạy script .ps1 trong phiên PowerShell hiện tại)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\server\scripts\deploy_cloudflare.ps1
+```
+- Tùy chọn hữu ích:
+  - Reset sạch CSDL demo: `.\server\scripts\deploy_cloudflare.ps1 -ResetDb`
+  - Đổi cổng lắng nghe cục bộ: `.\server\scripts\deploy_cloudflare.ps1 -Port 9443`
+  - Dùng domain cố định (Cloudflare Zero Trust Named Tunnel): `.\server\scripts\deploy_cloudflare.ps1 -TunnelToken "<TOKEN>"`
+- Nhấn `Ctrl+C` để dừng gọn cả Cloudflare Tunnel lẫn OGK-Server.
+- **Lưu ý khi nối máy trẻ / VM vào link Cloudflare:** Trên máy trẻ / VM **không tạo** file `agent\certs\ca.crt` tự ký để Agent xác thực chứng chỉ TLS công khai của Cloudflare.
+
+#### Cách B — Cài đặt và chạy thủ công (Local / mạng LAN)
+Thực hiện trên **Windows PowerShell** (trên Linux/macOS thay `.\.venv\Scripts\Activate.ps1` bằng `source .venv/bin/activate` và dấu `\` bằng `/`):
 ```powershell
 cd server
+
+# 1) Tạo môi trường ảo và cài dependencies
 python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# 1) Khai báo khóa bí mật (không hardcode): sao chép .env.example thành .env, chạy lệnh dưới
-#    rồi DÁN 3 dòng in ra thay cho 3 dòng "thay-bang-..." (server từ chối chạy nếu còn giá trị mẫu).
-#    Ở chế độ dev, nếu để trống 3 dòng này, server tự sinh khóa và lưu vào server\data\dev_secrets.env.
+
+# 2) Tạo server\.env và tự sinh 3 khóa bí mật thật (server từ chối chạy nếu còn giá trị mẫu "thay-bang-...")
 Copy-Item .env.example .env
-python -c "import secrets,base64;print('OGK_HMAC_SECRET='+secrets.token_hex(32));print('OGK_AES_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode());print('OGK_DEVICE_PEPPER='+secrets.token_hex(32))"
-# 2) Sinh chứng chỉ TLS lab (Root CA + server.crt cho localhost/127.0.0.1) vào agent\certs
+python -c "import secrets,base64,pathlib; p=pathlib.Path('.env'); t=p.read_text(encoding='utf-8'); t=t.replace('thay-bang-chuoi-hex-64-ky-tu',secrets.token_hex(32)).replace('thay-bang-base64-32-byte',base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()).replace('thay-bang-chuoi-ngau-nhien',secrets.token_hex(32)); p.write_text(t,encoding='utf-8'); print('Đã tạo khóa thật trong server/.env')"
+
+# 3) Sinh chứng chỉ TLS lab (Root CA + server.crt cho localhost/127.0.0.1) vào agent\certs
 python ..\agent\scripts\gen_lab_certs.py
-# 3) Tạo CSDL SQLite (WAL) + 234 tên miền phân loại + tài khoản demo + dữ liệu mẫu
+
+# 4) Tạo CSDL SQLite (WAL) + 234 tên miền phân loại + tài khoản demo + dữ liệu mẫu
+#    (thêm --reset nếu muốn xóa và tạo lại CSDL từ đầu)
 python -m seed.seed_data
-# 4) Chạy server HTTPS (TLS 1.2+) tại https://localhost:8443
+
+# 5) Chạy server HTTPS (TLS 1.2+) tại https://0.0.0.0:8443
 python run_server.py
 ```
-Mở `https://localhost:8443/login` (trình duyệt cần tin cậy `agent\certs\ca.crt`, hoặc bỏ qua cảnh báo khi thử).
-Tài liệu API tương tác: `https://localhost:8443/docs`. Khi Agent ghép đôi (`--enroll`), OGK-Server sẽ cấp phát tự động khóa `hmac_secret` qua kênh TLS được ghim chứng chỉ (vẫn có thể ghi đè thủ công bằng `OGK_HMAC_SECRET` nếu muốn).
+- Mở `https://localhost:8443/login` (trình duyệt cần tin cậy `agent\certs\ca.crt`, hoặc chọn *Advanced → Proceed* khi thử trong lab).
+- Tài liệu API tương tác (Swagger UI): `https://localhost:8443/docs`.
+- Tùy chọn chạy khác:
+  - Đổi cổng: `python run_server.py --port 9443`
+  - Chạy HTTP thuần chỉ để debug cục bộ: đặt `OGK_COOKIE_SECURE=false` trong `server\.env` rồi chạy `python run_server.py --insecure-http`.
+- Khi Agent ghép đôi (`--enroll`), OGK-Server sẽ cấp phát tự động khóa `hmac_secret` qua kênh TLS được ghim chứng chỉ (vẫn có thể ghi đè thủ công bằng `OGK_HMAC_SECRET` nếu muốn).
+
+**Xử lý nhanh lỗi thường gặp trên máy mới:**
+- *PowerShell báo lỗi không cho chạy `Activate.ps1` hoặc `.ps1`:* chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` trước.
+- *Server báo `OGK_HMAC_SECRET vẫn là giá trị mẫu`:* chạy lại bước 2 ở Cách B để thay 3 khóa thật vào `server\.env`.
+- *Cổng `8443` đang bị chiếm:* đổi sang cổng khác bằng `--port 9443` (hoặc `-Port 9443` với script Cloudflare).
+- *Truy cập từ máy khác trong cùng mạng LAN:* mở cổng TCP `8443` trên Windows Firewall hoặc dùng **Cách A (Cloudflare Tunnel)** để không cần cấu hình tường lửa / NAT.
 
 ### 4.2. Cài đặt và chạy OGK-Agent trên Windows
 Xem chi tiết tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
@@ -82,4 +124,3 @@ python -m unittest discover -s tests -t . -v
 - [Khai báo sử dụng AI (AI_USAGE.md)](docs/AI_USAGE.md)
 - [Hợp đồng kỹ thuật nội bộ nhóm](docs/TECH_CONTRACT.md)
 - [Bảng phân công & tiến độ 6 tuần (TODO.md)](docs/TODO.md)
-- [Checklist Báo cáo kỹ thuật mạng M1–M6](docs/NETWORK_REPORT_NOTES.md)

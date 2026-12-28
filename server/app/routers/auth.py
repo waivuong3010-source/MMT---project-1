@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -17,6 +19,7 @@ from app.models import User, WebSession, utcnow
 from app.security import (
     PRE_CSRF_COOKIE,
     AuthContext,
+    PasswordPolicyError,
     build_otpauth_uri,
     clear_session_cookie,
     client_ip,
@@ -27,6 +30,7 @@ from app.security import (
     encrypt_field,
     enforce_rate_limit,
     generate_totp_secret,
+    hash_password,
     iso,
     match_totp_step,
     new_token,
@@ -35,6 +39,7 @@ from app.security import (
     require_roles,
     set_session_cookie,
     tokens_equal,
+    validate_password_policy,
     verify_password,
 )
 from app.services import audit
@@ -42,6 +47,7 @@ from app.services import audit
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 GENERIC_LOGIN_ERROR = "Tên đăng nhập hoặc mật khẩu không đúng."
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 
 
 def set_pre_csrf_cookie(response: Response, token: str) -> None:
@@ -90,12 +96,118 @@ async def _read_credentials(request: Request) -> tuple[str, str, str | None, str
     )
 
 
-def _fail(is_json: bool, message: str, code: int):
+def _fail(is_json: bool, message: str, code: int, redirect_path: str = "/login"):
     if is_json:
         return JSONResponse({"detail": message}, status_code=code)
     from urllib.parse import quote
 
-    return RedirectResponse(f"/login?error={quote(message)}", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(f"{redirect_path}?error={quote(message)}", status_code=status.HTTP_303_SEE_OTHER)
+
+
+async def _read_registration(request: Request) -> tuple[str, str, str | None, str | None, bool]:
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            data = {}
+        confirm_raw = data.get("confirm_password")
+        return (
+            "" if data.get("username") is None else str(data.get("username", "")),
+            "" if data.get("password") is None else str(data.get("password", "")),
+            None if confirm_raw is None else str(confirm_raw),
+            request.headers.get("X-CSRF-Token") or data.get("csrf_token"),
+            True,
+        )
+    form = await request.form()
+    return (
+        str(form.get("username") or ""),
+        str(form.get("password") or ""),
+        str(form.get("confirm_password") or ""),
+        request.headers.get("X-CSRF-Token") or form.get("csrf_token"),
+        False,
+    )
+
+
+@router.post("/register")
+async def register(request: Request, db: Session = Depends(get_db)):
+    """Đăng ký tài khoản phụ huynh mới (role luôn là 'parent', tự đăng nhập sau khi tạo)."""
+    settings = get_settings()
+    enforce_rate_limit(request, "register", settings.rate_limit_login_per_min)
+    username_raw, password, confirm_password, submitted_csrf, is_json = await _read_registration(request)
+
+    pre = request.cookies.get(PRE_CSRF_COOKIE)
+    if not pre or not submitted_csrf or not tokens_equal(pre, str(submitted_csrf)):
+        return _fail(is_json, "Phiên đăng ký hết hạn, vui lòng tải lại trang.", 403, "/register")
+
+    username = username_raw.strip()
+    if not USERNAME_RE.fullmatch(username):
+        return _fail(
+            is_json,
+            "Tên đăng nhập phải dài 3–64 ký tự và chỉ gồm chữ cái, số, dấu chấm, gạch ngang hoặc gạch dưới.",
+            400,
+            "/register",
+        )
+
+    try:
+        validate_password_policy(password)
+    except PasswordPolicyError as exc:
+        return _fail(is_json, str(exc), 400, "/register")
+
+    if (not is_json or confirm_password is not None) and password != (confirm_password or ""):
+        return _fail(is_json, "Mật khẩu xác nhận không khớp.", 400, "/register")
+
+    existing = db.scalar(select(User).where(func.lower(User.username) == username.lower()))
+    if existing is not None:
+        return _fail(is_json, "Tên đăng nhập đã tồn tại, vui lòng chọn tên khác.", 409, "/register")
+
+    pw_hash = await run_in_threadpool(hash_password, password)
+    user = User(username=username, password_hash=pw_hash, role="parent")
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return _fail(is_json, "Tên đăng nhập đã tồn tại, vui lòng chọn tên khác.", 409, "/register")
+
+    ip = client_ip(request)
+    raw, _sess = create_web_session(db, user, ip)
+    audit(
+        db,
+        request=request,
+        actor=user,
+        action="register",
+        target_type="user",
+        target_id=user.id,
+        new_value={"role": "parent"},
+    )
+    db.commit()
+
+    target = "/dashboard"
+    if is_json:
+        resp: Response = JSONResponse(
+            {
+                "ok": True,
+                "user": user.username,
+                "role": user.role,
+                "csrf_token": _sess.csrf_token,
+                "redirect": target,
+            },
+            status_code=status.HTTP_201_CREATED,
+        )
+    else:
+        resp = RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
+    set_session_cookie(resp, raw)
+    resp.delete_cookie(
+        PRE_CSRF_COOKIE,
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+    return resp
 
 
 @router.post("/login")

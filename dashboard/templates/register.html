@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Đăng ký tài khoản — OGK{% endblock %}
+
+{% block auth_content %}
+<div class="auth-page">
+  <div class="auth-card">
+    <div style="display:flex; align-items:center; gap:0.65rem; margin-bottom:1rem;">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/>
+        </svg>
+      </span>
+      <div>
+        <h1 style="margin:0; font-size:1.25rem;">Đăng ký tài khoản OGK</h1>
+        <div class="muted">Tạo tài khoản phụ huynh để bắt đầu đồng hành cùng con</div>
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/auth/register">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-group">
+        <label for="username">Tên đăng nhập</label>
+        <input id="username" name="username" type="text" required minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]{3,64}" autocomplete="username" placeholder="vd: phuhuynh_an" />
+      </div>
+      <div class="form-group">
+        <label for="password">Mật khẩu (tối thiểu 10 ký tự)</label>
+        <input id="password" name="password" type="password" required minlength="10" autocomplete="new-password" placeholder="••••••••••" />
+      </div>
+      <div class="form-group">
+        <label for="confirm_password">Nhập lại mật khẩu</label>
+        <input id="confirm_password" name="confirm_password" type="password" required minlength="10" autocomplete="new-password" placeholder="••••••••••" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width: 100%; padding: 0.68rem;">Tạo tài khoản</button>
+    </form>
+
+    <div style="margin-top: 1rem; text-align:center; font-size: 0.875rem;">
+      <span class="muted">Đã có tài khoản?</span>
+      <a href="/login" style="font-weight: 600; margin-left: 0.25rem;">Đăng nhập</a>
+    </div>
+
+    <div class="muted" style="margin-top: 0.75rem; text-align:center; font-size: 0.8rem;">
+      Mật khẩu được băm an toàn bằng Argon2id. Sau khi đăng ký, bạn có thể tạo hồ sơ cho con ngay trên bảng điều khiển.
+    </div>
+  </div>
+</div>
+{% endblock %}

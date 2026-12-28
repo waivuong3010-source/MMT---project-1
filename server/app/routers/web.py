@@ -224,6 +224,23 @@ def login_page(request: Request, error: str | None = None):
     return resp
 
 
+@router.get("/register")
+def register_page(
+    request: Request,
+    error: str | None = None,
+    auth: AuthContext | None = Depends(optional_auth),
+):
+    if auth is not None:
+        return _redirect("/child-view" if auth.role == "child-view" else "/dashboard")
+    existing = request.cookies.get(PRE_CSRF_COOKIE, "")
+    token = existing if (len(existing) >= 20 and existing.isascii()) else new_token(24)
+    html = RENDERER.render("register.html", {"user": None, "role": None, "csrf_token": token,
+                                             "error": error[:200] if error else None})
+    resp = _html(html)
+    set_pre_csrf_cookie(resp, token)
+    return resp
+
+
 def _page(template: str, tab: str, *, include_audit_chain: bool = False):
     def handler(
         request: Request,

@@ -147,8 +147,7 @@ Kết quả chuẩn trên bản hoàn thiện: **163/163 PASS** (`147` unit test
 | :--- | :--- | :--- |
 | **Video Demo sản phẩm** | https://youtu.be/SzhEJs56i98 | Video giới thiệu & trình diễn toàn bộ hệ thống OGK |
 | **Báo cáo chính đồ án** | [docs/BaoCao.docx](docs/BaoCao.docx) | Báo cáo đầy đủ 6 chương (kiến trúc, hiện thực, giao diện, kiểm thử & kết luận) |
-| **Báo cáo kỹ thuật mạng (Word)** | [docs/BaoCaoKyThuatMang.docx](docs/BaoCaoKyThuatMang.docx) | Phụ lục kỹ thuật mạng M1–M6 (bản Word hoàn thiện) |
-| **Báo cáo kỹ thuật mạng (PDF)** | [docs/BaoCaoKyThuatMang.pdf](docs/BaoCaoKyThuatMang.pdf) | Phụ lục kỹ thuật mạng M1–M6 (bản PDF) |
+| **Báo cáo kỹ thuật mạng (PDF)** | [docs/BaoCaoKyThuatMang.pdf](docs/BaoCaoKyThuatMang.pdf) | Phụ lục kỹ thuật mạng M1–M6 (bản PDF nộp chính thức) |
 | **Bằng chứng đo đạc M1–M6** | [docs/evidence/](docs/evidence/) | Tệp bắt gói Wireshark `.pcapng`, ảnh Wireshark & JSON đo hiệu năng/vượt rào |
 | **Chính sách quyền riêng tư** | [docs/PRIVACY.md](docs/PRIVACY.md) | Phân tích tuân thủ Luật 91/2025/QH15 & NĐ 356/2025 + văn bản cho học sinh cấp 1 (NT1) |
 | **Mô hình mối đe dọa** | [docs/THREATMODEL.md](docs/THREATMODEL.md) | Phân tích STRIDE (10 mối đe dọa) & checklist OWASP ASVS |

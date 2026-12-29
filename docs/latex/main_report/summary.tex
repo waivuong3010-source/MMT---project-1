@@ -1,7 +1,0 @@
-\chapter*{\MakeUppercase{Tóm tắt}}
-
-Hệ thống OGK là đồ án xây dựng ứng dụng hỗ trợ phụ huynh đồng hành và quản lý việc sử dụng máy tính của trẻ em trên nền tảng Windows 10/11 theo triết lý ``Công cụ đồng hành, không phải phần mềm theo dõi lén''. Mọi quyết định kiến trúc đều tuân thủ sáu nguyên tắc minh bạch với trẻ (NT1--NT6), nguyên tắc tối thiểu hóa dữ liệu và khung pháp lý Việt Nam về bảo vệ dữ liệu cá nhân trẻ em \cite{nd13_2023}.
-
-Báo cáo trình bày kiến trúc client--server phân tán gồm \texttt{OGK-Agent} (Windows Service, DNS Proxy cục bộ tại \texttt{127.0.0.1:53}, App Controller kiểm tra SHA-256, Screen-time Counter dùng đồng hồ đơn điệu và Tray UI), \texttt{OGK-Server} (FastAPI, SQLite WAL, WebSocket lệnh khẩn), bảng điều khiển web cho phụ huynh/trẻ, cùng mô hình bảo mật và kết quả kiểm thử tự động.
-
-\newpage

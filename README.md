@@ -1,178 +1,156 @@
-# Ứng dụng hỗ trợ quản lý việc sử dụng máy tính của trẻ em (OGK)
+# OGK (OpenGuard Kids) — Hệ thống Quản lý Sử dụng Máy tính Trẻ em
 
 > *"Công cụ đồng hành, không phải phần mềm theo dõi lén"*
 
-## 1. Cấu trúc thư mục
+- **Video giới thiệu & demo sản phẩm (YouTube):** https://youtu.be/SzhEJs56i98
+- **Nhóm thực hiện (Đồ án Mạng Máy Tính — Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM):**
+  - Vương Thành Phát (`25122034`) — `OGK-Agent` Core, DNS Proxy, App/Screen-time, Network Guard, M1–M6
+  - Ngô Hoàng Bảo Thạch (`25122040`) — `OGK-Server`, Bảo mật F5, Cloudflare Tunnel, Dữ liệu phân loại tên miền
+  - Nguyễn Xuân Hoàng (`25122021`) — Tray UI, Child Desktop App, Dashboard Responsive, Bộ kiểm thử tự động & Video demo
+
+---
+
+## 1. Cấu trúc mã nguồn & tài liệu nộp kèm
 ```text
-├── agent/          # OGK-Agent (Windows Service + DNS Proxy + App Controller + Tray UI)
-├── server/         # OGK-Server (FastAPI + SQLite WAL + WebSocket + Seed)
-├── dashboard/      # Giao diện web Phụ huynh & Màn hình minh bạch cho Trẻ
-├── tests/          # Unit tests (>= 15) & Integration tests (>= 5) + ảnh chụp kết quả
-├── docs/           # BaoCao.docx, BaoCaoKyThuatMang.pdf, PRIVACY.md, THREATMODEL.md, AI_USAGE.md
-├── demo/           # video.mp4 (5–7 phút)
-└── README.md       # Hướng dẫn cài đặt trên máy sạch trong <= 15 phút
+├── agent/          # OGK-Agent trên Windows (Windows Service, DNS Proxy, App Controller, Screen-time, Tray UI & Child App)
+├── server/         # OGK-Server (FastAPI, SQLite WAL, WebSocket lệnh khẩn, Seed dữ liệu, Cloudflare Deploy)
+├── dashboard/      # Giao diện web Phụ huynh responsive & Màn hình minh bạch cho Trẻ (Jinja2 + Vanilla JS)
+├── tests/          # Bộ kiểm thử tự động (158/158 unit & integration tests) + ảnh chụp kết quả
+├── docs/           # Báo cáo chính (BaoCao.docx), Báo cáo kỹ thuật mạng (M1–M6), PRIVACY, THREATMODEL, AI_USAGE, bằng chứng đo đạc
+└── README.md       # Hướng dẫn triển khai & vận hành sản phẩm
 ```
 
 ## 2. Yêu cầu môi trường
-- **Agent:** Windows 10/11 (x64), Python 3.11+
-- **Server:** Python 3.11+ (FastAPI, Uvicorn, SQLAlchemy, SQLite)
+- **Máy của Trẻ (`OGK-Agent`):** Windows 10/11 (x64), Python 3.11+
+- **Máy chủ (`OGK-Server`):** Windows / Linux / macOS, Python 3.11+ (FastAPI, Uvicorn, SQLAlchemy, SQLite)
 
-## 3. Tài khoản Demo (tạo bởi `python -m seed.seed_data`, chỉ dùng trong lab)
+## 3. Tài khoản dùng thử (Lab Demo)
+Phụ huynh có thể tự đăng ký tài khoản mới trực tiếp tại trang `/register`, hoặc dùng nhanh các tài khoản mẫu do `python -m seed.seed_data` khởi tạo:
+
 | Vai trò | Tên đăng nhập | Mật khẩu | Ghi chú |
 | :--- | :--- | :--- | :--- |
-| Phụ huynh (`parent`) | `parent_demo` | `OgkParent@2026` | Có 2 hồ sơ trẻ: Bé Minh (6–11), Bé An (12–15) |
-| Góc nhìn trẻ (`child-view`) | `child_demo` | `OgkChild@2026!` | Chỉ xem dữ liệu & nhật ký luật của Bé Minh |
-| Quản trị (`admin`) | `admin_demo` | `OgkAdmin@2026` | Xem toàn bộ, chạy xóa dữ liệu quá hạn |
+| Phụ huynh (`parent`) | `parent_demo` | `OgkParent@2026` | 2 hồ sơ mẫu: Bé Minh (6–11 tuổi), Bé An (12–15 tuổi) |
+| Góc nhìn trẻ (`child-view`) | `child_demo` | `OgkChild@2026!` | Xem dữ liệu sử dụng & nhật ký thay đổi luật của Bé Minh |
+| Quản trị (`admin`) | `admin_demo` | `OgkAdmin@2026` | Xem toàn hệ thống và dọn dữ liệu quá hạn 90 ngày |
 
-## 4. Hướng dẫn cài đặt nhanh trên máy mới (Mục tiêu <= 15 phút)
-### 4.1. Cài đặt và chạy OGK-Server trên máy mới
+---
 
-**Chuẩn bị chung (trên máy sạch):**
-1. Cài đặt **Git** và **Python 3.11+** (khi cài Python trên Windows, nhớ tick **Add python.exe to PATH**).
-2. Clone mã nguồn về máy:
-   ```powershell
-   git clone https://github.com/waivuong3010-source/MMT---project-1.git
-   cd MMT---project-1
-   ```
+## 4. Hướng dẫn triển khai trên máy mới
 
-#### Cách A — Chạy tự động 1 lệnh + mở công khai qua Cloudflare Tunnel (Windows, khuyến nghị cho demo nhiều máy / VM / điện thoại)
-Script [server/scripts/deploy_cloudflare.ps1](server/scripts/deploy_cloudflare.ps1) sẽ tự động làm toàn bộ các bước: tạo `server\.venv`, cài thư viện, sinh 3 khóa bí mật thật trong `server\.env`, sinh chứng chỉ TLS lab, seed CSDL SQLite, khởi chạy `OGK-Server` (HTTPS) và mở link công khai `https://xxxx.trycloudflare.com` kèm sẵn lệnh `--enroll` cho máy trẻ/VM.
+### 4.1. Chuẩn bị môi trường (Git & Python)
+Nếu máy Windows mới chưa cài **Git** và **Python 3.11+**, cài nhanh qua `winget` trong PowerShell/CMD:
+```powershell
+winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+winget install --id Python.Python.3.12 -e --accept-package-agreements --accept-source-agreements
+```
+Đóng rồi mở lại PowerShell/CMD để nhận biến `PATH`, sau đó tải mã nguồn về máy:
+```powershell
+git clone https://github.com/waivuong3010-source/MMT---project-1.git
+cd MMT---project-1
+```
+
+### 4.2. Triển khai OGK-Server
+
+#### Cách A — Triển khai nhanh 1 lệnh & mở công khai qua Cloudflare Tunnel (Khuyến nghị)
+Kịch bản [server/scripts/deploy_cloudflare.ps1](server/scripts/deploy_cloudflare.ps1) tự động tạo `server\.venv`, cài thư viện, sinh 3 khóa bí mật thật trong `server\.env`, sinh chứng chỉ TLS lab, seed SQLite WAL, khởi chạy `OGK-Server` và mở link công khai `https://xxxx.trycloudflare.com` kèm sẵn lệnh ghép đôi cho máy trẻ.
 
 ```powershell
-# Chạy tại thư mục gốc repo (cho phép chạy script .ps1 trong phiên PowerShell hiện tại)
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\server\scripts\deploy_cloudflare.ps1
 ```
-- Tùy chọn hữu ích:
-  - Reset sạch CSDL demo: `.\server\scripts\deploy_cloudflare.ps1 -ResetDb`
-  - Đổi cổng lắng nghe cục bộ: `.\server\scripts\deploy_cloudflare.ps1 -Port 9443`
+- Tùy chọn:
+  - Tạo lại CSDL mẫu sạch: `.\server\scripts\deploy_cloudflare.ps1 -ResetDb`
+  - Đổi cổng cục bộ: `.\server\scripts\deploy_cloudflare.ps1 -Port 9443`
   - Dùng domain cố định (Cloudflare Zero Trust Named Tunnel): `.\server\scripts\deploy_cloudflare.ps1 -TunnelToken "<TOKEN>"`
-- Nhấn `Ctrl+C` để dừng gọn cả Cloudflare Tunnel lẫn OGK-Server.
-- **Lưu ý khi nối máy trẻ / VM vào link Cloudflare:** Trên máy trẻ / VM **không tạo** file `agent\certs\ca.crt` tự ký để Agent xác thực chứng chỉ TLS công khai của Cloudflare.
+- Nhấn `Ctrl+C` để dừng gọn cả Cloudflare Tunnel và `OGK-Server`.
+- **Lưu ý TLS:** Khi nối máy trẻ tới link Cloudflare công khai, **không tạo** tệp `agent\certs\ca.crt` tự ký trên máy trẻ.
 
 #### Cách B — Cài đặt và chạy thủ công (Local / mạng LAN)
-Thực hiện trên **Windows PowerShell** (trên Linux/macOS thay `.\.venv\Scripts\Activate.ps1` bằng `source .venv/bin/activate` và dấu `\` bằng `/`):
 ```powershell
 cd server
-
-# 1) Tạo môi trường ảo và cài dependencies
 python -m venv .venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 2) Tạo server\.env và tự sinh 3 khóa bí mật thật (server từ chối chạy nếu còn giá trị mẫu "thay-bang-...")
+# Tạo server\.env và tự sinh 3 khóa bí mật thật (server từ chối chạy nếu còn khóa mẫu)
 Copy-Item .env.example .env
-python -c "import secrets,base64,pathlib; p=pathlib.Path('.env'); t=p.read_text(encoding='utf-8'); t=t.replace('thay-bang-chuoi-hex-64-ky-tu',secrets.token_hex(32)).replace('thay-bang-base64-32-byte',base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()).replace('thay-bang-chuoi-ngau-nhien',secrets.token_hex(32)); p.write_text(t,encoding='utf-8'); print('Đã tạo khóa thật trong server/.env')"
+python -c "import secrets,base64,pathlib; p=pathlib.Path('.env'); t=p.read_text(encoding='utf-8'); t=t.replace('thay-bang-chuoi-hex-64-ky-tu',secrets.token_hex(32)).replace('thay-bang-base64-32-byte',base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()).replace('thay-bang-chuoi-ngau-nhien',secrets.token_hex(32)); p.write_text(t,encoding='utf-8')"
 
-# 3) Sinh chứng chỉ TLS lab (Root CA + server.crt cho localhost/127.0.0.1) vào agent\certs
+# Sinh chứng chỉ TLS lab, nạp CSDL mẫu và chạy HTTPS tại https://0.0.0.0:8443
 python ..\agent\scripts\gen_lab_certs.py
-
-# 4) Tạo CSDL SQLite (WAL) + 234 tên miền phân loại + tài khoản demo + dữ liệu mẫu
-#    (thêm --reset nếu muốn xóa và tạo lại CSDL từ đầu)
 python -m seed.seed_data
-
-# 5) Chạy server HTTPS (TLS 1.2+) tại https://0.0.0.0:8443
 python run_server.py
 ```
-- Mở `https://localhost:8443/login` (trình duyệt cần tin cậy `agent\certs\ca.crt`, hoặc chọn *Advanced → Proceed* khi thử trong lab).
-- Tài liệu API tương tác (Swagger UI): `https://localhost:8443/docs`.
-- Tùy chọn chạy khác:
-  - Đổi cổng: `python run_server.py --port 9443`
-  - Chạy HTTP thuần chỉ để debug cục bộ: đặt `OGK_COOKIE_SECURE=false` trong `server\.env` rồi chạy `python run_server.py --insecure-http`.
-- Khi Agent ghép đôi (`--enroll`), OGK-Server sẽ cấp phát tự động khóa `hmac_secret` qua kênh TLS được ghim chứng chỉ (vẫn có thể ghi đè thủ công bằng `OGK_HMAC_SECRET` nếu muốn).
+- Dashboard web: `https://localhost:8443/login` (tài liệu API tương tác: `https://localhost:8443/docs`).
 
-**Xử lý nhanh lỗi thường gặp trên máy mới:**
-- *PowerShell báo lỗi không cho chạy `Activate.ps1` hoặc `.ps1`:* chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` trước.
-- *Server báo `OGK_HMAC_SECRET vẫn là giá trị mẫu`:* chạy lại bước 2 ở Cách B để thay 3 khóa thật vào `server\.env`.
-- *Cổng `8443` đang bị chiếm:* đổi sang cổng khác bằng `--port 9443` (hoặc `-Port 9443` với script Cloudflare).
-- *Truy cập từ máy khác trong cùng mạng LAN:* mở cổng TCP `8443` trên Windows Firewall hoặc dùng **Cách A (Cloudflare Tunnel)** để không cần cấu hình tường lửa / NAT.
+---
 
-### 4.2. Cài đặt và chạy OGK-Agent trên máy của trẻ (Windows 10/11)
-Xem thêm hướng dẫn cài Windows Service (`LocalSystem`) tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
+### 4.3. Triển khai OGK-Agent trên máy của Trẻ (Windows 10/11)
+Xem chi tiết kỹ thuật tại [agent/README_SERVICE.md](agent/README_SERVICE.md).
 
-#### Bước 1 — Cài đặt môi trường Python cho Agent
-Mở PowerShell tại thư mục `agent`:
+#### Bước 1 — Cài đặt môi trường, phân quyền ACL & ghép đôi
+Mở PowerShell **Run as Administrator** tại thư mục `agent\`:
 ```powershell
 cd agent
 python -m venv .venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-*(Nếu dùng Cloudflare Tunnel ở Cách A mục 4.1, **không cần** tạo hay chép `agent\certs\ca.crt`. Nếu nối trực tiếp bằng IP LAN `https://<IP_SERVER>:8443`, chép 2 tệp công khai `ca.crt` và `server.crt` từ máy Server vào `agent\certs\` — tuyệt đối không chép `ca.key`, `server.key`.)*
+.\scripts\setup_programdata.ps1
 
-#### Bước 2 — Ghép đôi thiết bị & chạy OGK-Agent (Cửa sổ 1 — PowerShell **Run as Administrator**)
-> Mở PowerShell **Run as Administrator** để Agent mở được cổng DNS `127.0.0.1:53`, tự khóa DNS card mạng (`NetworkDnsGuard`) và khóa màn hình Windows thật (`OGK_ENABLE_OS_LOCK`).
-
-```powershell
-cd agent
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-
-# 1) Đăng nhập Dashboard Phụ huynh (<URL_SERVER>/login) -> chọn hồ sơ trẻ -> bấm "Tạo mã ghép đôi 8 ký tự"
-#    Sau đó chạy ghép đôi (Server tự đồng bộ khóa HMAC qua HTTPS; thêm --device-name "Ten-May" nếu muốn):
+# Tạo mã 8 ký tự trên Dashboard Phụ huynh (<URL_SERVER>/login) rồi ghép đôi:
 python src\service.py --enroll <MA_8_KY_TU> --server <URL_SERVER>
-#    Ví dụ với Cloudflare Tunnel:
-#    python src\service.py --enroll AB12CD34 --server https://xxxx.trycloudflare.com
-
-# 2) Kiểm tra lại trạng thái (phải thấy Device ID mới và Policy Version >= 1):
 python src\service.py --status
-
-# 3) Bật khóa DNS card mạng + WFP chống vượt rào và bật khóa màn hình Windows thật, rồi chạy Agent:
-$env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"
-$env:OGK_ENABLE_OS_LOCK = "1"
-#    (Nếu bước --enroll trước đó lỡ chạy ở PowerShell quyền thường thì trỏ lại đúng DB cục bộ để khỏi enroll lại):
-#    $env:OGK_DB_PATH = "$PWD\data\agent.db"
-ipconfig /flushdns
-python src\service.py --console
 ```
-Giữ nguyên cửa sổ này đang chạy (khi thấy dòng `OGK-Agent console đang chạy (IPC http://127.0.0.1:52111, ...)` là sẵn sàng).
-- *(Hoặc cài chạy nền bằng Windows Service `LocalSystem`: xem mục 2–4 trong [agent/README_SERVICE.md](agent/README_SERVICE.md); ở chế độ Service, cả `OGK_ENABLE_NETWORK_DNS_GUARD` và `OGK_ENABLE_OS_LOCK` đều tự bật mặc định).*
-- **Khi dừng test:** Nhấn **`Ctrl+C`** trong cửa sổ `service.py --console` để `NetworkDnsGuard` tự hoàn nguyên DNS card mạng về DHCP.
 
-#### Bước 3 — Mở Tray UI & Child App (Cửa sổ 2 — PowerShell **quyền User thường**, không cần Admin)
-Mở **sau khi** Cửa sổ 1 đã chạy xong:
-```powershell
-cd agent
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-
-# Bắt buộc giữ Tray UI chạy (nếu tắt/ẩn icon > 45 giây, Agent sẽ tự dừng theo cơ chế chống lạm dụng F5):
-python src\tray_ui.py
-```
-- Nếu muốn mở thêm màn hình chính **Child App** song song với Tray UI, mở thêm 1 cửa sổ PowerShell thường khác và truyền cờ **`--peek`** để không xung đột watchdog:
+#### Bước 2A — Chế độ chạy thử dành cho phát triển / kiểm thử (`--console`)
+- **Cửa sổ 1 (PowerShell Run as Administrator):**
   ```powershell
+  $env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"
+  $env:OGK_ENABLE_OS_LOCK = "1"
+  ipconfig /flushdns
+  python src\service.py --console
+  ```
+  *(Nhấn `Ctrl+C` để dừng gọn và tự hoàn nguyên DNS; đóng cửa sổ terminal sẽ dừng Agent ngay lập tức).*
+- **Cửa sổ 2 (PowerShell quyền User thường):**
+  ```powershell
+  python src\tray_ui.py
+  # (Tùy chọn) Mở thêm màn hình chính Child App song song với Tray UI:
   python src\child_app.py --peek
   ```
-- *(Hoặc chạy chế độ demo độc lập với Mock IPC khi chưa bật Agent: `python src\tray_ui.py --demo` / `python src\child_app.py --demo`).*
 
-#### Bước 4 — Tắt Secure DNS (DoH) trên trình duyệt để chặn web hiệu lực ngay
-- Vào **Settings** của Chrome / Edge → tìm **`Use secure DNS`** → chuyển sang **Off** *(hoặc áp dụng khóa Registry `DnsOverHttpsMode = off` ở mục 6 của [agent/README_SERVICE.md](agent/README_SERVICE.md))*.
-- **Đóng hẳn rồi mở lại trình duyệt** để xóa DNS cache & kết nối QUIC cũ trước khi thử truy cập trang bị chặn (vd `youtube.com`, `roblox.com`).
-
-**Xử lý nhanh lỗi thường gặp trên máy trẻ:**
-- *PowerShell báo `running scripts is disabled` khi chạy `Activate.ps1`:* chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` trước, hoặc gọi thẳng `.\.venv\Scripts\python.exe src\service.py ...`.
-- *`tray_ui.py` báo `WinError 10061` (actively refused):* do `service.py` chưa chạy hoặc đã dừng — hãy bật `service.py --console` (hoặc Service) trước rồi mới mở `tray_ui.py`.
-- *Bấm "Khóa ngay" trên Dashboard nhưng màn hình Windows không khóa:* ở chế độ `--console` phải đặt `$env:OGK_ENABLE_OS_LOCK = "1"` trước khi chạy; lưu ý khi test xong nhớ bấm **Mở khóa** trên Dashboard (nếu không Agent sẽ tự khóa lại sau 5 giây).
-- *Thêm tên miền vào danh sách chặn (vd `youtube.com`) nhưng trình duyệt vẫn vào được:* đảm bảo đã chạy PowerShell **Admin** với `$env:OGK_ENABLE_NETWORK_DNS_GUARD = "1"`, đã tắt *Use secure DNS* (DoH) trên trình duyệt, chạy `ipconfig /flushdns` và đóng mở lại trình duyệt.
-- *Lỡ tắt ngang cửa sổ Agent làm DNS kẹt ở `127.0.0.1` (mất mạng):* chạy trong PowerShell Admin: `netsh interface ipv4 set dnsservers name="Wi-Fi" source=dhcp` (thay `"Wi-Fi"` bằng `"Ethernet"` nếu dùng dây mạng).
-
-### 4.3. Chạy kiểm thử tự động (Unit Tests + Integration Scenarios)
+#### Bước 2B — Chế độ triển khai thực tế trên máy trẻ (Windows Service `LocalSystem`)
+Trên máy tính trẻ sử dụng hằng ngày (tài khoản **Standard User**, không có quyền Administrator), chạy các lệnh sau bằng PowerShell **Run as Administrator** tại `agent\`:
 ```powershell
-# Cài đủ phụ thuộc của server + agent để chạy cả test server (nếu thiếu, test server tự skip)
-pip install -r server/requirements.txt dnslib psutil
-# Cách 1: Dùng pytest (khuyến nghị — chạy đủ 157/157 unit & integration tests trên 19 tệp)
-pytest tests/ -v
-
-# Cách 2: unittest có sẵn của Python — CHỈ chạy được các test dạng unittest.TestCase (Dashboard/Tray);
-# test Server và Agent viết theo pytest (dùng tmp_path) nên phải chạy bằng Cách 1
-python -m unittest discover -s tests -t . -v
+python src\service.py install
+sc.exe failure OGKAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
+python src\service.py start
 ```
+- Cấu hình **Task Scheduler** (sự kiện `At log on`) để tự khởi chạy `python src\tray_ui.py` khi trẻ đăng nhập.
+- Ở chế độ dịch vụ, `OGK-Agent` chạy ngầm không có cửa sổ terminal để đóng, tự khởi động cùng Windows, mặc định bật khóa màn hình thật và `NetworkDnsGuard` (khóa DNS `127.0.0.1` + bộ lọc WFP).
+- **Khuyến nghị tắt Secure DNS (DoH)** trên trình duyệt Chrome/Edge (`Settings → Privacy and security → Use secure DNS → Off` hoặc khóa Registry mục 6 trong [agent/README_SERVICE.md](agent/README_SERVICE.md)).
 
-## 5. Tài liệu bắt buộc
-- [Chính sách quyền riêng tư (PRIVACY.md)](docs/PRIVACY.md)
-- [Mô hình mối đe dọa (THREATMODEL.md)](docs/THREATMODEL.md)
-- [Khai báo sử dụng AI (AI_USAGE.md)](docs/AI_USAGE.md)
-- [Hợp đồng kỹ thuật nội bộ nhóm](docs/TECH_CONTRACT.md)
-- [Bảng phân công & tiến độ 6 tuần (TODO.md)](docs/TODO.md)
+---
+
+### 4.4. Chạy bộ kiểm thử tự động
+```powershell
+pip install -r server/requirements.txt dnslib psutil
+pytest tests/ -v
+```
+Kết quả chuẩn trên bản hoàn thiện: **158/158 PASS** (`142` unit tests + `16` kịch bản tích hợp trên `19` tệp kiểm thử).
+
+---
+
+## 5. Báo cáo & Tài liệu nộp kèm
+| Tài liệu | Đường dẫn | Nội dung |
+| :--- | :--- | :--- |
+| **Video Demo sản phẩm** | https://youtu.be/SzhEJs56i98 | Video giới thiệu & trình diễn toàn bộ hệ thống OGK |
+| **Báo cáo chính đồ án** | [docs/BaoCao.docx](docs/BaoCao.docx) | Báo cáo đầy đủ 6 chương (kiến trúc, hiện thực, giao diện, kiểm thử & kết luận) |
+| **Báo cáo kỹ thuật mạng (Word)** | [docs/BaoCaoKyThuatMang.docx](docs/BaoCaoKyThuatMang.docx) | Phụ lục kỹ thuật mạng M1–M6 (bản Word hoàn thiện) |
+| **Báo cáo kỹ thuật mạng (PDF)** | [docs/BaoCaoKyThuatMang.pdf](docs/BaoCaoKyThuatMang.pdf) | Phụ lục kỹ thuật mạng M1–M6 (bản PDF) |
+| **Bằng chứng đo đạc M1–M6** | [docs/evidence/](docs/evidence/) | Tệp bắt gói Wireshark `.pcapng`, ảnh Wireshark & JSON đo hiệu năng/vượt rào |
+| **Chính sách quyền riêng tư** | [docs/PRIVACY.md](docs/PRIVACY.md) | Phân tích tuân thủ NĐ 13/2023 & văn bản minh bạch cho học sinh cấp 1 (NT1) |
+| **Mô hình mối đe dọa** | [docs/THREATMODEL.md](docs/THREATMODEL.md) | Phân tích STRIDE (10 mối đe dọa) & checklist OWASP ASVS |
+| **Khai báo sử dụng AI** | [docs/AI_USAGE.md](docs/AI_USAGE.md) | Nhật ký minh bạch việc sử dụng và kiểm chứng công cụ AI |
+| **Hướng dẫn Windows Service** | [agent/README_SERVICE.md](agent/README_SERVICE.md) | Cài đặt `OGKAgent` Service, ACL `ProgramData`, DoH Registry & gỡ cài đặt |

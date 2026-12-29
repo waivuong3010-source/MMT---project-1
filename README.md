@@ -15,7 +15,7 @@
 ├── agent/          # OGK-Agent trên Windows (Windows Service, DNS Proxy, App Controller, Screen-time, Tray UI & Child App)
 ├── server/         # OGK-Server (FastAPI, SQLite WAL, WebSocket lệnh khẩn, Seed dữ liệu, Cloudflare Deploy)
 ├── dashboard/      # Giao diện web Phụ huynh responsive & Màn hình minh bạch cho Trẻ (Jinja2 + Vanilla JS)
-├── tests/          # Bộ kiểm thử tự động (158/158 unit & integration tests) + ảnh chụp kết quả
+├── tests/          # Bộ kiểm thử tự động (163/163 unit & integration tests) + ảnh chụp kết quả
 ├── docs/           # Báo cáo chính (BaoCao.docx), Báo cáo kỹ thuật mạng (M1–M6), PRIVACY, THREATMODEL, AI_USAGE, bằng chứng đo đạc
 └── README.md       # Hướng dẫn triển khai & vận hành sản phẩm
 ```
@@ -138,7 +138,7 @@ python src\service.py start
 pip install -r server/requirements.txt dnslib psutil
 pytest tests/ -v
 ```
-Kết quả chuẩn trên bản hoàn thiện: **158/158 PASS** (`142` unit tests + `16` kịch bản tích hợp trên `19` tệp kiểm thử).
+Kết quả chuẩn trên bản hoàn thiện: **163/163 PASS** (`147` unit tests + `16` kịch bản tích hợp trên `19` tệp kiểm thử).
 
 ---
 
@@ -150,7 +150,7 @@ Kết quả chuẩn trên bản hoàn thiện: **158/158 PASS** (`142` unit test
 | **Báo cáo kỹ thuật mạng (Word)** | [docs/BaoCaoKyThuatMang.docx](docs/BaoCaoKyThuatMang.docx) | Phụ lục kỹ thuật mạng M1–M6 (bản Word hoàn thiện) |
 | **Báo cáo kỹ thuật mạng (PDF)** | [docs/BaoCaoKyThuatMang.pdf](docs/BaoCaoKyThuatMang.pdf) | Phụ lục kỹ thuật mạng M1–M6 (bản PDF) |
 | **Bằng chứng đo đạc M1–M6** | [docs/evidence/](docs/evidence/) | Tệp bắt gói Wireshark `.pcapng`, ảnh Wireshark & JSON đo hiệu năng/vượt rào |
-| **Chính sách quyền riêng tư** | [docs/PRIVACY.md](docs/PRIVACY.md) | Phân tích tuân thủ NĐ 13/2023 & văn bản minh bạch cho học sinh cấp 1 (NT1) |
+| **Chính sách quyền riêng tư** | [docs/PRIVACY.md](docs/PRIVACY.md) | Phân tích tuân thủ Luật 91/2025/QH15 & NĐ 356/2025 + văn bản cho học sinh cấp 1 (NT1) |
 | **Mô hình mối đe dọa** | [docs/THREATMODEL.md](docs/THREATMODEL.md) | Phân tích STRIDE (10 mối đe dọa) & checklist OWASP ASVS |
 | **Khai báo sử dụng AI** | [docs/AI_USAGE.md](docs/AI_USAGE.md) | Nhật ký minh bạch việc sử dụng và kiểm chứng công cụ AI |
 | **Hướng dẫn Windows Service** | [agent/README_SERVICE.md](agent/README_SERVICE.md) | Cài đặt `OGKAgent` Service, ACL `ProgramData`, DoH Registry & gỡ cài đặt |

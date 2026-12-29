@@ -293,5 +293,12 @@ def test_wfp_guard_resolves_real_process_image_not_venv_launcher() -> None:
     if sys.platform == "win32":
         base_exe = getattr(sys, "_base_executable", None)
         if base_exe and Path(base_exe).is_file():
-            assert Path(resolved).resolve() == Path(base_exe).resolve()
+            # Trên bản Python Microsoft Store, sys._base_executable là App Execution Alias
+            # trong ...\WindowsApps\python*.exe còn QueryFullProcessImageNameW trả về
+            # đường dẫn ảnh tiến trình thật trong Program Files\WindowsApps\... (WFP cần ảnh thật).
+            if "windowsapps" in str(base_exe).lower() or "windowsapps" in resolved.lower():
+                assert Path(resolved).suffix.lower() == ".exe"
+                assert "python" in Path(resolved).name.lower()
+            else:
+                assert Path(resolved).resolve() == Path(base_exe).resolve()
 

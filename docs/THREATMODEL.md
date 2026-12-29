@@ -8,8 +8,8 @@
 - Sản phẩm **chỉ** dùng trong gia đình: cha/mẹ (người giám hộ hợp pháp) quản lý máy tính của con **dưới 16 tuổi**,
   với sự đồng ý được ghi nhận tại bước ghép đôi (enrollment): ai tạo mã, lúc nào, từ IP nào (`audit_logs`, `devices.consent_*`).
 - **Không** dùng để theo dõi người trưởng thành (vợ/chồng, nhân viên, người thuê nhà…). Việc đó có thể vi phạm
-  Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân và Điều 159 Bộ luật Hình sự (xâm phạm bí mật thư tín…).
-- Trẻ từ đủ 7 tuổi được thông báo và đồng ý (Điều 20 NĐ 13/2023) qua màn hình minh bạch của Tray UI.
+  Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 (hiệu lực từ 01/01/2026, thay thế Nghị định 13/2023/NĐ-CP), Nghị định 356/2025/NĐ-CP và Điều 159 Bộ luật Hình sự (xâm phạm bí mật thư tín…).
+- Theo Điều 24 Luật 91/2025/QH15, cha mẹ/người giám hộ đại diện thực hiện quyền cho trẻ và trẻ từ đủ 7 tuổi được thông báo minh bạch khi Tray UI khởi động, đồng thời có thể mở màn hình *"Ứng dụng này ghi nhận gì về em?"* bất cứ lúc nào từ menu khay hệ thống hoặc Child App (bước lưu dấu xác nhận đồng ý riêng của trẻ chưa được hiện thực trong phạm vi đồ án và được ghi nhận là hướng phát triển).
 - **Chống stalkerware:** không có chế độ ẩn; nếu Tray UI không hiển thị được biểu tượng, Agent tự dừng;
   không thu thập nội dung, phím gõ, ảnh màn hình, URL đầy đủ hay tiêu đề cửa sổ (máy chủ **từ chối** trường ngoài lược đồ F3).
 
